@@ -17,6 +17,7 @@ import (
 )
 
 type item struct {
+	hl      []int
 	s       sessions.Session
 	sum     *summary.Summary
 	stale   bool
@@ -266,18 +267,25 @@ func (b *browser) refilter() {
 		cur = sel.s.Key()
 	}
 	b.view = b.view[:0]
-	q := strings.ToLower(b.filter)
+	scores := map[*item]int{}
 	for _, it := range b.items {
-		hay := strings.ToLower(it.title() + " " + it.s.Cwd + " " + it.s.Machine + " " + it.s.ID + " " + it.s.FirstPrompt)
-		if it.sum != nil {
-			hay += " " + strings.ToLower(it.sum.Text)
-		}
+		it.hl = nil
 		if it.s.Automated && !b.showBots {
 			continue
 		}
-		if q == "" || strings.Contains(hay, q) {
+		if strings.TrimSpace(b.filter) == "" {
+			b.view = append(b.view, it)
+			continue
+		}
+		if score, pos, ok := searchScore(it, b.filter); ok {
+			it.hl, scores[it] = pos, score
 			b.view = append(b.view, it)
 		}
+	}
+	slices.SortStableFunc(b.view, func(x, y *item) int { return scores[y] - scores[x] })
+	if b.mode == filtering {
+		b.cursor = 0
+		return
 	}
 	for i, it := range b.view {
 		if it.s.Key() == cur {
@@ -599,13 +607,41 @@ func (b *browser) line(i int) string {
 	if i == b.hover {
 		dir = marquee(shortDir(it.s.Cwd), c.dir, b.scroll)
 	}
-	text := fmt.Sprintf("%-*s%-*s%-*s %s %s", timeWidth, since(it.s.LastPromptAt), timeWidth, since(it.s.LastReplyAt),
-		c.machine, clipEnd(it.s.Machine, c.machine), padRight(dir, c.dir), it.title())
-	text = truncateWidth(text, b.width-rowPrefix)
+	lead := fmt.Sprintf("%-*s%-*s%-*s %s ", timeWidth, since(it.s.LastPromptAt), timeWidth, since(it.s.LastReplyAt),
+		c.machine, clipEnd(it.s.Machine, c.machine), padRight(dir, c.dir))
+	base := lipgloss.NewStyle()
 	if i == b.cursor {
-		text = pick.Render(text)
+		base = pick
 	}
-	return marker + it.glyph() + " " + text
+	text := base.Render(lead) + highlight(it.title(), it.hl, base)
+	return marker + it.glyph() + " " + truncateWidth(text, b.width-rowPrefix)
+}
+
+// highlight renders text in base, with the runes at pos picked out.
+func highlight(text string, pos []int, base lipgloss.Style) string {
+	if len(pos) == 0 {
+		return base.Render(text)
+	}
+	hit := map[int]bool{}
+	for _, p := range pos {
+		hit[p] = true
+	}
+	strong := base.Foreground(lipgloss.Color("11")).Bold(true)
+	var out strings.Builder
+	runes := []rune(text)
+	for start := 0; start < len(runes); {
+		end := start
+		for end < len(runes) && hit[end] == hit[start] {
+			end++
+		}
+		style := base
+		if hit[start] {
+			style = strong
+		}
+		out.WriteString(style.Render(string(runes[start:end])))
+		start = end
+	}
+	return out.String()
 }
 
 func since(t time.Time) string {

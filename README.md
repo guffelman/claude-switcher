@@ -101,7 +101,7 @@ Sessions 40 (+2285 automated, h shows)  summarizing Â· 12 summarized, 28 to go Â
 | `d` | move the session to the trash |
 | `r` | summarize again |
 | `h` | show or hide automated runs (`claude -p` and SDK sessions) |
-| `/` | filter by title, directory, machine, id or summary text |
+| `/` | fuzzy search: every word must match the title, directory, machine, id or branch (letters in order, gaps allowed), or appear in the summaries; best matches first |
 | mouse | click to select, wheel to scroll, hover a directory to read all of it |
 
 The same actions work from the command line, where `<ref>` is a session id or a unique prefix, optionally `machine:id`:
