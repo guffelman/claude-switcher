@@ -200,7 +200,7 @@ func (e *engine) listRemote(ctx context.Context, m Machine) ([]sessions.Session,
 		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Session == nil {
 			continue
 		}
-		if !sessions.ValidID(ev.Session.ID) {
+		if !ev.Session.Plausible() {
 			continue
 		}
 		ev.Session.Machine = m.Name

@@ -261,9 +261,22 @@ func Printable(s string) string {
 // Clean makes every field read from a transcript printable. Sessions
 // listed by another machine go through it too.
 func (s *Session) Clean() {
-	for _, f := range []*string{&s.Title, &s.FirstPrompt, &s.LastPrompt, &s.Cwd, &s.Branch, &s.Entrypoint} {
+	for _, f := range []*string{&s.Title, &s.FirstPrompt, &s.LastPrompt, &s.Cwd, &s.Branch, &s.Entrypoint, &s.Project} {
 		*f = Printable(*f)
 	}
+	for i := range s.Accounts {
+		s.Accounts[i] = Printable(s.Accounts[i])
+	}
+}
+
+// Plausible reports whether a session listed by another machine names a
+// transcript the way a real one would: a valid id, a path ending in that
+// id's file, and no control characters in its path or store.
+func (s Session) Plausible() bool {
+	return ValidID(s.ID) &&
+		strings.HasSuffix(s.Path, "/"+s.ID+".jsonl") &&
+		Printable(s.Path) == s.Path && !strings.ContainsAny(s.Path, "\n\t") &&
+		Printable(s.Store) == s.Store && !strings.ContainsAny(s.Store, "\n\t")
 }
 
 func clip(s string, n int) string {

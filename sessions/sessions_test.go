@@ -259,3 +259,20 @@ func TestCleanStripsTerminalEscapes(t *testing.T) {
 		t.Errorf("%q %q %q", s.Title, s.FirstPrompt, s.Cwd)
 	}
 }
+
+func TestPlausibleRejectsForgedRemoteRows(t *testing.T) {
+	good := Session{ID: fixtureID, Path: "/home/me/.claude/projects/-x/" + fixtureID + ".jsonl", Store: "/home/me/.claude/projects"}
+	if !good.Plausible() {
+		t.Fatal("a normal row was rejected")
+	}
+	for name, s := range map[string]Session{
+		"escape in path":  {ID: fixtureID, Path: "/x\x1b[2J/" + fixtureID + ".jsonl"},
+		"other file":      {ID: fixtureID, Path: "/etc/passwd"},
+		"escape in store": {ID: fixtureID, Path: good.Path, Store: "/s\x1b]0;x\x07"},
+		"bad id":          {ID: "../x", Path: "/a/../x.jsonl"},
+	} {
+		if s.Plausible() {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

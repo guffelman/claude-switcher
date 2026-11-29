@@ -516,7 +516,7 @@ func (b *browser) detail() string {
 	meta := fmt.Sprintf("%s · %s · branch %s · %d prompts · %d subagents · %s · %s", s.Machine, shortDir(s.Cwd), orDash(s.Branch), s.Prompts, s.Subagents, humanSize(s.Size), s.ID)
 	lines = append(lines, dim.Render(truncateWidth(meta, b.width)))
 	if len(s.Accounts) == 0 && b.e.isLocal(s) {
-		lines = append(lines, working.Render(truncateWidth("from a store outside your accounts: "+shortDir(s.Store), b.width)))
+		lines = append(lines, working.Render(truncateWidth("from a store outside your accounts: "+sessions.Printable(shortDir(s.Store)), b.width)))
 	}
 	switch {
 	case it.sum != nil:
