@@ -38,6 +38,7 @@ type Session struct {
 	LastPromptAt time.Time `json:"lastPromptAt"`
 	LastReplyAt  time.Time `json:"lastReplyAt"`
 	Ended        time.Time `json:"ended"`
+	Live         *Live     `json:"live,omitempty"`
 	Size         int64     `json:"size"`
 	ModTime      time.Time `json:"modTime"`
 }

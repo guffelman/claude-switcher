@@ -1,12 +1,17 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/guffelman/claude-switcher/sessions"
+	"github.com/guffelman/claude-switcher/summary"
 )
 
 func TestCompactPathKeepsTheEnd(t *testing.T) {
@@ -73,5 +78,73 @@ func TestHoverScrollsALongPath(t *testing.T) {
 	b.mouse(tea.MouseMsg{X: c.dirX + 1, Y: listTop + 1, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 	if b.cursor != 1 {
 		t.Errorf("click did not select row 1; cursor = %d", b.cursor)
+	}
+}
+
+func TestWaiting(t *testing.T) {
+	now := time.Now()
+	inProgress := &summary.Summary{Status: "in progress"}
+	cases := map[string]struct {
+		it   *item
+		want bool
+	}{
+		"open and idle":          {&item{s: sessions.Session{Live: &sessions.Live{Status: "idle"}}}, true},
+		"open and busy":          {&item{s: sessions.Session{Live: &sessions.Live{Status: "busy"}}}, false},
+		"closed, claude last":    {&item{s: sessions.Session{LastPromptAt: now.Add(-time.Hour), LastReplyAt: now}, sum: inProgress}, true},
+		"closed, done":           {&item{s: sessions.Session{LastPromptAt: now.Add(-time.Hour), LastReplyAt: now}, sum: &summary.Summary{Status: "done"}}, false},
+		"closed, user last":      {&item{s: sessions.Session{LastPromptAt: now, LastReplyAt: now.Add(-time.Hour)}, sum: inProgress}, false},
+		"closed, not summarized": {&item{s: sessions.Session{LastPromptAt: now.Add(-time.Hour), LastReplyAt: now}}, false},
+	}
+	for name, c := range cases {
+		if got := waiting(c.it); got != c.want {
+			t.Errorf("%s: waiting = %v", name, got)
+		}
+	}
+}
+
+func TestSortModesAndInbox(t *testing.T) {
+	now := time.Now()
+	b := &browser{e: &engine{}, width: 120, height: 40, hover: -1, byKey: map[string]*item{}, marked: map[string]bool{}}
+	b.items = []*item{
+		{s: sessions.Session{ID: "1", Cwd: "/b", Machine: "m2", Size: 10, ModTime: now}},
+		{s: sessions.Session{ID: "2", Cwd: "/a", Machine: "m1", Size: 30, ModTime: now.Add(-time.Hour), Live: &sessions.Live{Status: "idle"}}},
+		{s: sessions.Session{ID: "3", Cwd: "/a", Machine: "m3", Size: 20, ModTime: now.Add(-2 * time.Hour)}},
+	}
+	ids := func() string {
+		var out string
+		for _, it := range b.view {
+			out += it.s.ID
+		}
+		return out
+	}
+	want := map[string]string{"recent": "123", "project": "231", "machine": "213", "size": "231"}
+	for i, mode := range sortModes {
+		b.sortBy = i
+		b.refilter()
+		if got := ids(); got != want[mode] {
+			t.Errorf("sort %s = %s, want %s", mode, got, want[mode])
+		}
+	}
+	b.sortBy, b.inbox = 0, true
+	b.refilter()
+	if got := ids(); got != "2" {
+		t.Errorf("inbox = %s, want only the idle session", got)
+	}
+}
+
+func TestCheckClosedRefusesAnOpenSession(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "sessions"), 0o700)
+	rec := fmt.Sprintf(`{"pid":%d,"sessionId":"0b9a1c2d-0000-4000-8000-000000000001","status":"busy"}`, os.Getpid())
+	os.WriteFile(filepath.Join(dir, "sessions", "1.json"), []byte(rec), 0o600)
+	e := &engine{cfg: &Config{Accounts: []Account{{Name: "a", Dir: dir}}}, home: dir, host: "here", cacheDir: t.TempDir()}
+
+	open := sessions.Session{ID: "0b9a1c2d-0000-4000-8000-000000000001", Machine: "here"}
+	if err := e.checkClosed(open); err == nil {
+		t.Error("an open session was allowed to change")
+	}
+	closed := sessions.Session{ID: "11111111-0000-4000-8000-000000000001", Machine: "here"}
+	if err := e.checkClosed(closed); err != nil {
+		t.Errorf("closed session refused: %v", err)
 	}
 }

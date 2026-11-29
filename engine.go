@@ -161,9 +161,14 @@ func (e *engine) listLocal() ([]sessions.Session, error) {
 		all = append(all, list...)
 	}
 
+	live := sessions.LiveSessions(e.configDirs())
 	index := map[string]sessions.Session{}
 	for i := range all {
 		all[i].Machine = e.host
+		all[i].Live = nil
+		if l, ok := live[all[i].ID]; ok {
+			all[i].Live = &l
+		}
 		index[all[i].Path] = all[i]
 	}
 	if err := writeJSON(indexPath, index); err != nil {
@@ -171,6 +176,31 @@ func (e *engine) listLocal() ([]sessions.Session, error) {
 	}
 	sortRecent(all)
 	return all, errors.Join(errs...)
+}
+
+// configDirs are the Claude config dirs whose sessions/ records say which
+// sessions are open: every account's, and the dir around each stray store.
+func (e *engine) configDirs() []string {
+	var dirs []string
+	for _, a := range e.accountDirs() {
+		dirs = append(dirs, a.Dir)
+	}
+	for _, st := range e.strayStores() {
+		dirs = append(dirs, filepath.Dir(st))
+	}
+	return dirs
+}
+
+// checkClosed refuses to change a session on this machine that a running
+// claude has open, since it keeps appending to the transcript.
+func (e *engine) checkClosed(s sessions.Session) error {
+	if !e.isLocal(s) {
+		return nil
+	}
+	if l, ok := sessions.LiveSessions(e.configDirs())[s.ID]; ok {
+		return fmt.Errorf("session %s is open in claude (pid %d, %s); close it first", s.ID[:8], l.PID, l.Status)
+	}
+	return nil
 }
 
 func sortRecent(list []sessions.Session) {
@@ -344,6 +374,26 @@ func (e *engine) summarize(ctx context.Context, s sessions.Session, force bool) 
 	}
 	entry.Summary = sum
 	return sum, e.cache.Put(s.Machine, s.ID, entry)
+}
+
+const transcriptBudget = 4 << 20
+
+// transcript is the condensed conversation for reading, much longer than
+// what the model is given.
+func (e *engine) transcript(ctx context.Context, s sessions.Session) (string, error) {
+	if !e.isLocal(s) {
+		m, ok := e.machine(s.Machine)
+		if !ok {
+			return "", fmt.Errorf("no machine %q configured", s.Machine)
+		}
+		out, err := remoteOutput(ctx, m, "sessions", "digest", "--budget", strconv.Itoa(transcriptBudget), s.Path)
+		return string(out), err
+	}
+	turns, err := sessions.ReadTurns(s.Path)
+	if err != nil {
+		return "", err
+	}
+	return sessions.Condense(turns, transcriptBudget), nil
 }
 
 func (e *engine) digest(ctx context.Context, s sessions.Session) (string, error) {

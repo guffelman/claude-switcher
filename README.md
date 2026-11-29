@@ -89,12 +89,15 @@ Sessions 40 (+2285 automated, h shows)  summarizing · 12 summarized, 28 to go �
   · 1d      1d      desktop  ~/src/game           Shader cache rebuild
 ```
 
-`you` is the time since your last prompt and `claude` the time since Claude's last reply. Long directories keep their last folders; point the mouse at one to scroll the whole path. The pane below the list shows the selected session's summary and a separate summary of where it ended.
+A `●` marks a session a running `claude` has open: blue while it works, yellow when it is idle and waiting for you, purple at a shell prompt. Titles in yellow are waiting on you: open and idle, or closed with Claude having the last word on work its summary calls unfinished. `you` is the time since your last prompt and `claude` the time since Claude's last reply. Long directories keep their last folders; point the mouse at one to scroll the whole path. The pane below the list shows the selected session's summary and a separate summary of where it ended.
 
 | Key | Does |
 | --- | --- |
 | `enter` | resume the session here, as the account shown in the header |
 | `w` | resume it in a new Ghostty window (macOS) |
+| `t` | read the conversation, scrolled to the end |
+| `i` | inbox: only sessions waiting on you |
+| `s` | sort by recent activity, project (rows grouped by directory), machine or size |
 | `a` | cycle the account to open as; `auto` uses the account that owns the session |
 | `space`, `M` | mark sessions, then merge them: a new session starts with each one's summary and the end of its conversation. The originals are kept |
 | `m` | move: file the session under another directory, or `machine:/dir` to move it to another machine |
@@ -116,7 +119,7 @@ claude-switcher sessions rm <ref>
 claude-switcher sessions digest <ref>
 ```
 
-Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
+Sessions open in a running `claude` cannot be trashed or moved, since Claude keeps writing to them; opening one a second time asks first (`--force` on the command line). Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
 
 `list --json` prints one JSON object per line: `session` events as sessions are found, `summary` events as summaries finish (`stale` marks an older summary of a session that has changed since), `error`, `status`, `listed` once every machine has answered, and `done`. Other clients can run it over ssh.
 
