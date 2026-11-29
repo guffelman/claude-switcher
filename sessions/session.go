@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Session is one transcript, identified by Machine and ID.
@@ -172,6 +174,7 @@ func readMeta(s *Session) error {
 		s.Title = custom
 	}
 	s.Automated = strings.HasPrefix(s.Entrypoint, "sdk")
+	s.Clean()
 	return err
 }
 
@@ -241,6 +244,26 @@ func eachLine(path string, fn func(line)) error {
 func countSubagents(sidecar string) int {
 	files, _ := filepath.Glob(filepath.Join(sidecar, "subagents", "*.jsonl"))
 	return len(files)
+}
+
+// Printable drops control characters other than newline and tab, and
+// invalid bytes, so text
+// taken from a transcript cannot send escape sequences to a terminal.
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// Clean makes every field read from a transcript printable. Sessions
+// listed by another machine go through it too.
+func (s *Session) Clean() {
+	for _, f := range []*string{&s.Title, &s.FirstPrompt, &s.LastPrompt, &s.Cwd, &s.Branch, &s.Entrypoint} {
+		*f = Printable(*f)
+	}
 }
 
 func clip(s string, n int) string {

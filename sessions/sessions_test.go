@@ -251,3 +251,11 @@ func TestCondenseKeepsTheEndWhenToolCallsAloneOverflow(t *testing.T) {
 		t.Errorf("kept %d of 30 replies", n)
 	}
 }
+
+func TestCleanStripsTerminalEscapes(t *testing.T) {
+	s := Session{Title: "ok\x1b]0;pwned\x07 title", FirstPrompt: "a\x9bb\u009bc", Cwd: "/x\x1b[2J"}
+	s.Clean()
+	if s.Title != "ok]0;pwned title" || s.FirstPrompt != "abc" || s.Cwd != "/x[2J" {
+		t.Errorf("%q %q %q", s.Title, s.FirstPrompt, s.Cwd)
+	}
+}

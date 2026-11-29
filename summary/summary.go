@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Model is one text-completion backend.
@@ -154,6 +156,12 @@ func split(text string, size int) []string {
 func startsRune(b byte) bool { return b&0xC0 != 0x80 }
 
 func parse(out string) Summary {
+	out = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, out)
 	s := Summary{Status: "unknown"}
 	var body []string
 	inSummary := false

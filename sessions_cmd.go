@@ -537,7 +537,7 @@ const mergeTail = 4000
 // summary and the end of its conversation. The originals are left as they are.
 func (e *engine) merge(ctx context.Context, list []sessions.Session, account, dir string) error {
 	var b strings.Builder
-	b.WriteString("I'm continuing work from earlier Claude sessions. Here is what each covered and where it ended. Read it, give me a two-line recap of the combined state, then wait for my next instruction.\n")
+	b.WriteString("# Earlier sessions being continued\n")
 	for i, s := range list {
 		entry, ok := e.cache.Get(s.Machine, s.ID)
 		if !ok {
@@ -572,7 +572,30 @@ func (e *engine) merge(ctx context.Context, list []sessions.Session, account, di
 	if err := os.Chdir(dir); err != nil {
 		return err
 	}
-	return start(&a, []string{b.String()}, e.home)
+	seed, err := e.writeSeed(b.String())
+	if err != nil {
+		return err
+	}
+	prompt := "Read " + seed + ": it holds the summaries and endings of earlier sessions I'm continuing. Then give me a two-line recap of the combined state and wait for my next instruction."
+	return start(&a, []string{prompt}, e.home)
+}
+
+// writeSeed keeps merge context out of argv, where other local users could
+// read it, in a file only this user can open.
+func (e *engine) writeSeed(text string) (string, error) {
+	dir := filepath.Join(e.cacheDir, "merges")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "merge-*.md")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(text)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return f.Name(), err
 }
 
 func ago(t time.Time) string {

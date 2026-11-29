@@ -35,7 +35,7 @@ type sessionEvent struct {
 }
 
 const (
-	indexFile    = "index-2.json"
+	indexFile    = "index-3.json"
 	digestBudget = 200000
 	strayMaxAge  = 24 * time.Hour
 	pressureWait = 30 * time.Second
@@ -204,6 +204,7 @@ func (e *engine) listRemote(ctx context.Context, m Machine) ([]sessions.Session,
 			continue
 		}
 		ev.Session.Machine = m.Name
+		ev.Session.Clean()
 		list = append(list, *ev.Session)
 	}
 	return list, sc.Err()
