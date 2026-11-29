@@ -19,7 +19,7 @@ Download the archive for your platform from [Releases](https://github.com/guffel
 
 The binaries are not notarized. On macOS, if Gatekeeper blocks the first run, clear the download flag with `xattr -d com.apple.quarantine claude-switcher`.
 
-Or with Go 1.23+:
+Or with Go 1.25+:
 
 ```
 go install github.com/guffelman/claude-switcher@latest
@@ -61,6 +61,7 @@ Open a new shell after adding or removing accounts so the shortcuts update.
 | `claude-switcher list` | accounts and their config dirs |
 | `claude-switcher share <account>` | link shared config into an account again, e.g. after adding a skills dir |
 | `claude-switcher remove <account>` | forget an account; its dir is kept |
+| `claude-switcher sessions` | browse, summarize and manage sessions (below) |
 
 The menu is skipped when `CLAUDE_CONFIG_DIR` is already set, when stdin or stdout is not a terminal, and for one-shot flags (`-p`, `--print`, `--version`, `--help`), so scripts and pipes keep working. In those cases Claude runs with your environment unchanged.
 
@@ -75,6 +76,72 @@ These are linked from the source config (default `~/.claude`, change it with `--
 Anything that already exists in the account dir is left alone. Logins and the rest of `.claude.json` are never shared, but `settings.json` is: if it holds an API key, an `apiKeyHelper` or credentials in `env`, every account gets them. Keep those in an account's own `settings.local.json` instead.
 
 On Windows, folders are shared with directory junctions, which need no admin rights. Files are symlinked when Windows allows it (Developer Mode) and copied otherwise; a copied file does not pick up later edits, and `share` says so when it copies.
+
+## Sessions
+
+`claude-switcher sessions` lists every Claude Code session it can find: each account's `projects/` dir, other session stores under your home dir (such as a config dir a tool keeps inside a repo), and any machines you configure. Summaries are written by a model and fill in while you browse. The first run reads everything; after that only new or changed sessions are summarized again, and a session still being written keeps its old summary until it has been quiet for ten minutes.
+
+```
+Sessions 40 (+2285 automated, h shows)  summarizing · 12 summarized, 28 to go · apple · open as auto
+  ✓ 2h    mac          ~/code/uploader      Retry uploads with backoff
+  … 3h    mac          ~/code/site          Fix the login redirect
+  · 1d    desktop      ~/src/game           Shader cache rebuild
+```
+
+| Key | Does |
+| --- | --- |
+| `enter` | resume the session here, as the account shown in the header |
+| `w` | resume it in a new Ghostty window (macOS) |
+| `a` | cycle the account to open as; `auto` uses the account that owns the session |
+| `space`, `M` | mark sessions, then merge them: a new session starts with each one's summary and the end of its conversation. The originals are kept |
+| `m` | move: file the session under another directory, or `machine:/dir` to move it to another machine |
+| `d` | move the session to the trash |
+| `r` | summarize again |
+| `h` | show or hide automated runs (`claude -p` and SDK sessions) |
+| `/` | filter by title, directory, machine, id or summary text |
+
+The same actions work from the command line, where `<ref>` is a session id or a unique prefix, optionally `machine:id`:
+
+```
+claude-switcher sessions list [--json] [--local] [--no-summary] [--model apple|openai|anthropic]
+claude-switcher sessions show <ref>
+claude-switcher sessions open <ref> [--account a] [--window]
+claude-switcher sessions mv <ref> <dir> [--machine m] [--copy]
+claude-switcher sessions merge <ref> <ref>... [--account a] [--dir d]
+claude-switcher sessions rm <ref>
+claude-switcher sessions digest <ref>
+```
+
+Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
+
+`list --json` prints one JSON object per line: `session` events as sessions are found, `summary` events as summaries finish (`stale` marks an older summary of a session that has changed since), `error`, `status`, `listed` once every machine has answered, and `done`. Other clients can run it over ssh.
+
+### Summary models
+
+Interactive sessions are summarized before automated ones, newest first. A long session is read in parts that are noted separately and then combined, so the whole conversation counts, not only its start.
+
+| Provider | Setup |
+| --- | --- |
+| `apple` (default) | the on-device Apple Intelligence model, macOS 26 or later. Build the helper next to `claude-switcher`: `swiftc -O fm/main.swift -o claude-switcher-fm` |
+| `openai` | any OpenAI-compatible server, local or not: Ollama, llama.cpp, LM Studio, vLLM. Set `baseURL` and `model` |
+| `anthropic` | the Claude API, using `ANTHROPIC_API_KEY` or your `ant auth login` profile. `model` defaults to `claude-opus-5-5` |
+
+With a model on this machine, summarizing pauses while macOS reports memory pressure above normal.
+
+### Other machines
+
+A machine needs `claude-switcher` installed and ssh key access. Its sessions are listed and read over ssh, and summarized on the machine you run the command on.
+
+```json
+{
+  "accounts": [ ... ],
+  "sessions": {
+    "model": { "provider": "openai", "baseURL": "http://localhost:11434/v1", "model": "qwen3:8b" },
+    "machines": [ { "name": "desktop", "ssh": "me@desktop.lan", "command": "~/.local/bin/claude-switcher" } ],
+    "stores": [ "~/work/tool/config/projects" ]
+  }
+}
+```
 
 ## Configuration
 

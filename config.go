@@ -22,7 +22,32 @@ type Account struct {
 }
 
 type Config struct {
-	Accounts []Account `json:"accounts"`
+	Accounts []Account     `json:"accounts"`
+	Sessions SessionConfig `json:"sessions,omitzero"`
+}
+
+// SessionConfig is read by the sessions command.
+type SessionConfig struct {
+	Model    ModelConfig `json:"model,omitzero"`
+	Machines []Machine   `json:"machines,omitempty"`
+	Stores   []string    `json:"stores,omitempty"`
+}
+
+// ModelConfig picks the summarizer. Provider is apple (default), openai or anthropic.
+type ModelConfig struct {
+	Provider  string `json:"provider,omitempty"`
+	Model     string `json:"model,omitempty"`
+	BaseURL   string `json:"baseURL,omitempty"`
+	APIKeyEnv string `json:"apiKeyEnv,omitempty"`
+	Chars     int    `json:"chars,omitempty"`
+	Workers   int    `json:"workers,omitempty"`
+}
+
+// Machine is another computer reached over ssh that has claude-switcher installed.
+type Machine struct {
+	Name    string `json:"name"`
+	SSH     string `json:"ssh"`
+	Command string `json:"command,omitempty"`
 }
 
 // Names become shell function names, so they must be valid identifiers in

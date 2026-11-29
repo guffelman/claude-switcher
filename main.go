@@ -26,6 +26,8 @@ usage:
                                           link shared config into an existing account again
   claude-switcher remove <account>       forget an account (its dir is kept)
   claude-switcher list                   show accounts
+  claude-switcher sessions [command]     list, summarize, open, move, merge and delete sessions
+                                          on every account and configured machine (sessions help)
   claude-switcher init <shell>           shell setup: zsh, bash, sh, fish, powershell
   claude-switcher version
 
@@ -90,6 +92,17 @@ func run(args []string, out, log io.Writer) error {
 			fmt.Fprintf(out, "%d) %-14s %-32s %-20s %s\n", i+1, a.Name, a.Label, strings.Join(a.Aliases, " "), a.ConfigDir(home))
 		}
 		return nil
+	case "sessions":
+		return sessionsCmd(cfg, home, rest, out, log)
+	case "rpc":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: rpc <encoded args>")
+		}
+		decoded, err := decodeRPC(rest[0])
+		if err != nil {
+			return err
+		}
+		return run(decoded, out, log)
 	case "init":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: init <zsh|bash|sh|fish|powershell>")
