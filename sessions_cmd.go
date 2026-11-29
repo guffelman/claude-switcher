@@ -25,14 +25,14 @@ const sessionsUsage = `usage: claude-switcher sessions [command]
   (none)                          browse every session, summaries fill in as they finish
   list [--json] [--local] [--no-summary] [--model apple|openai|anthropic]
   show <ref>                      details and summary (summarizes it if needed)
-  open <ref> [--account a] [--window]
+  open <ref> [--account a] [--window] [--force]
                                   resume in this terminal, or a new Ghostty window
   rm <ref>                        move a session to the trash
   mv <ref> <dir> [--machine m] [--copy]
                                   file a session under another directory, or machine
   merge <ref> <ref>... [--account a] [--dir d]
                                   start a new session seeded with the others' context
-  digest <ref>                    print the condensed transcript the model reads
+  digest <ref> [--budget bytes]   print the condensed transcript the model reads
 
 <ref> is a session id or a unique prefix of one, optionally machine:id.
 `
@@ -59,9 +59,19 @@ func sessionsCmd(cfg *Config, home string, args []string, out, log io.Writer) er
 	case "show":
 		return showCmd(ctx, e, rest, out)
 	case "digest":
-		return withRef(ctx, e, rest, 1, func(s []sessions.Session) error {
-			text, err := e.digest(ctx, s[0])
-			fmt.Fprint(out, text)
+		fs := flag.NewFlagSet("digest", flag.ContinueOnError)
+		budget := fs.Int("budget", digestBudget, "")
+		if err := fs.Parse(reorder(rest)); err != nil {
+			return err
+		}
+		return withRef(ctx, e, fs.Args(), 1, func(s []sessions.Session) error {
+			if !e.isLocal(s[0]) {
+				text, err := e.digest(ctx, s[0])
+				fmt.Fprint(out, text)
+				return err
+			}
+			turns, err := sessions.ReadTurns(s[0].Path)
+			fmt.Fprint(out, sessions.Condense(turns, *budget))
 			return err
 		})
 	case "rm":
@@ -164,20 +174,20 @@ func showCmd(ctx context.Context, e *engine, args []string, out io.Writer) error
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
 		s := list[0]
 		entry, ok := e.cache.Get(s.Machine, s.ID)
-		if !ok || *again || !entry.Fresh(s.Size, s.ModTime, time.Now()) {
+		if !ok || *again || !entry.Fresh(s.Size, s.ModTime, time.Now()) || entry.Summary.Recent == "" {
 			if err := e.useModel(*provider); err != nil {
 				return err
 			}
-			sum, err := e.summarize(ctx, s)
+			sum, err := e.summarize(ctx, s, *again)
 			if err != nil {
 				return err
 			}
 			entry.Summary = sum
 		}
-		fmt.Fprintf(out, "%s\n%s\n\nid       %s\nmachine  %s\ndir      %s\nbranch   %s\nstarted  %s\nupdated  %s\nprompts  %d, subagents %d, %s\nstatus   %s (by %s, %d parts)\n\n%s\n",
+		fmt.Fprintf(out, "%s\n%s\n\nid       %s\nmachine  %s\ndir      %s\nbranch   %s\nstarted  %s\nupdated  %s\nprompts  %d, subagents %d, %s\nstatus   %s (by %s, %d parts)\n\n%s\n\nRecently: %s\n",
 			entry.Summary.Title, strings.Repeat("─", len([]rune(entry.Summary.Title))), s.ID, s.Machine, s.Cwd, s.Branch,
 			s.Started.Local().Format(time.DateTime), s.ModTime.Local().Format(time.DateTime),
-			s.Prompts, s.Subagents, humanSize(s.Size), entry.Summary.Status, entry.Summary.Model, entry.Summary.Parts, entry.Summary.Text)
+			s.Prompts, s.Subagents, humanSize(s.Size), entry.Summary.Status, entry.Summary.Model, entry.Summary.Parts, entry.Summary.Text, entry.Summary.Recent)
 		return nil
 	})
 }
@@ -205,6 +215,9 @@ func mvCmd(ctx context.Context, e *engine, args []string, log io.Writer) error {
 			if !e.isLocal(s) {
 				m, _ := e.machine(s.Machine)
 				_, err := remoteOutput(ctx, m, "sessions", "mv", s.Path, dir)
+				return err
+			}
+			if err := e.checkClosed(s); err != nil {
 				return err
 			}
 			moved, err := sessions.Move(s, dir)
@@ -250,12 +263,16 @@ func openCmd(ctx context.Context, e *engine, args []string) error {
 	fs := flag.NewFlagSet("open", flag.ContinueOnError)
 	account := fs.String("account", "", "")
 	window := fs.Bool("window", false, "")
-	if err := fs.Parse(reorder(args, "--window")); err != nil {
+	force := fs.Bool("force", false, "")
+	if err := fs.Parse(reorder(args, "--window", "--force")); err != nil {
 		return err
 	}
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
+		if l := list[0].Live; l != nil && !*force {
+			return fmt.Errorf("session %s is already open in claude (pid %d, %s); resuming it twice interleaves two conversations in one file. Use --force to do it anyway", list[0].ID[:8], l.PID, l.Status)
+		}
 		if *window {
-			return e.openWindow(list[0], *account)
+			return e.openWindow(list[0], *account, *force)
 		}
 		return e.open(ctx, list[0], *account)
 	})
@@ -387,6 +404,9 @@ func (e *engine) useModel(override string) error {
 }
 
 func (e *engine) remove(ctx context.Context, s sessions.Session) error {
+	if err := e.checkClosed(s); err != nil {
+		return err
+	}
 	if !e.isLocal(s) {
 		m, _ := e.machine(s.Machine)
 		_, err := remoteOutput(ctx, m, "sessions", "rm", s.Path)
@@ -415,6 +435,9 @@ func (e *engine) homeStore() sessions.Store {
 
 // transfer copies a session to another machine, filed under dir there.
 func (e *engine) transfer(ctx context.Context, s sessions.Session, machine, dir string) error {
+	if err := e.checkClosed(s); err != nil {
+		return err
+	}
 	pr, pw := io.Pipe()
 	srcErr := make(chan error, 1)
 	go func() {
@@ -487,7 +510,7 @@ func (e *engine) accountFor(s sessions.Session, name string) (Account, sessions.
 func (e *engine) open(ctx context.Context, s sessions.Session, account string) error {
 	if !e.isLocal(s) {
 		m, _ := e.machine(s.Machine)
-		args := []string{"sessions", "open", s.Path}
+		args := []string{"sessions", "open", s.Path, "--force"}
 		if account != "" {
 			args = append(args, "--account", account)
 		}
@@ -512,7 +535,7 @@ func (e *engine) open(ctx context.Context, s sessions.Session, account string) e
 }
 
 // openWindow resumes a session in a new Ghostty window, leaving this terminal alone.
-func (e *engine) openWindow(s sessions.Session, account string) error {
+func (e *engine) openWindow(s sessions.Session, account string, force bool) error {
 	if runtime.GOOS != "darwin" {
 		return errors.New("--window needs macOS and Ghostty")
 	}
@@ -524,6 +547,9 @@ func (e *engine) openWindow(s sessions.Session, account string) error {
 	args := []string{"-na", "Ghostty", "--args", "-e", exe, "sessions", "open", ref}
 	if account != "" {
 		args = append(args, "--account", account)
+	}
+	if force {
+		args = append(args, "--force")
 	}
 	if out, err := exec.Command("open", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("opening Ghostty: %s", strings.TrimSpace(string(out)))
@@ -541,7 +567,7 @@ func (e *engine) merge(ctx context.Context, list []sessions.Session, account, di
 	for i, s := range list {
 		entry, ok := e.cache.Get(s.Machine, s.ID)
 		if !ok {
-			sum, err := e.summarize(ctx, s)
+			sum, err := e.summarize(ctx, s, false)
 			if err != nil {
 				return fmt.Errorf("summarizing %s: %w", s.ID[:8], err)
 			}

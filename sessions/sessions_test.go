@@ -3,6 +3,7 @@ package sessions
 import (
 	"archive/tar"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,6 +50,9 @@ func TestScanStore(t *testing.T) {
 	}
 	if !s.Started.Equal(time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)) || !s.Ended.Equal(time.Date(2026, 11, 20, 10, 6, 0, 0, time.UTC)) {
 		t.Errorf("started=%v ended=%v", s.Started, s.Ended)
+	}
+	if !s.LastPromptAt.Equal(time.Date(2026, 11, 20, 10, 6, 0, 0, time.UTC)) || !s.LastReplyAt.Equal(time.Date(2026, 11, 20, 10, 5, 0, 0, time.UTC)) {
+		t.Errorf("last prompt %v, last reply %v", s.LastPromptAt, s.LastReplyAt)
 	}
 	if s.Size == 0 || s.Project != "-Users-me-proj" {
 		t.Errorf("size=%d project=%q", s.Size, s.Project)
@@ -289,5 +293,32 @@ func TestPlausibleRejectsForgedRemoteRows(t *testing.T) {
 		if s.Plausible() {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestLiveSessions(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "sessions"), 0o700)
+	write := func(name string, pid int, id string) {
+		b := []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"status":"idle","name":"x"}`, pid, id))
+		os.WriteFile(filepath.Join(dir, "sessions", name), b, 0o600)
+	}
+	write("me.json", os.Getpid(), "live-id")
+	write("gone.json", 999999, "dead-id")
+	os.WriteFile(filepath.Join(dir, "sessions", "bad.json"), []byte("{"), 0o600)
+
+	got := LiveSessions([]string{dir, filepath.Join(dir, "missing")})
+	if l, ok := got["live-id"]; !ok || l.Status != "idle" || l.PID != os.Getpid() {
+		t.Errorf("running process not found: %+v", got)
+	}
+	if _, ok := got["dead-id"]; ok {
+		t.Error("a record whose process has exited counted as live")
+	}
+}
+
+func TestCondenseIndentsContinuationLines(t *testing.T) {
+	text := Condense([]Turn{{Role: "assistant", Text: "first\nsecond\n[not a tool]"}}, 1000)
+	if text != "Claude: first\n  second\n  [not a tool]\n" {
+		t.Errorf("%q", text)
 	}
 }

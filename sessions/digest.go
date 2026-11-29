@@ -79,7 +79,9 @@ const replyFloor = 200
 
 type limits struct{ user, reply, tool int }
 
-// Condense renders turns as a plain transcript of at most budget bytes.
+// Condense renders turns as a plain transcript of at most budget bytes:
+// "User: " and "Claude: " start a turn, "[" a tool call, and two spaces
+// continue the turn above.
 // When the whole thing is too long it cuts, in order: assistant replies
 // down to replyFloor, tool notes (dropping them at the end), replies the
 // rest of the way, then prompts. Turns are cut, not dropped from the end,
@@ -143,7 +145,7 @@ func render(turns []Turn, l limits) string {
 			continue
 		}
 		b.WriteString(labels[t.Role])
-		b.WriteString(text)
+		b.WriteString(strings.ReplaceAll(strings.TrimSpace(Printable(text)), "\n", "\n  "))
 		b.WriteByte('\n')
 	}
 	return b.String()

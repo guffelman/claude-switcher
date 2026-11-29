@@ -143,3 +143,19 @@ func TestTinyWindowIsRefused(t *testing.T) {
 		t.Error("a window too small to hold the instructions should be an error, not a panic")
 	}
 }
+
+func TestRecentReadsTheEnd(t *testing.T) {
+	m := &fakeModel{window: 2000}
+	text := "User: the very first request\n" + strings.Repeat("Claude: middle work\n", 400) + "User: the latest request\n"
+	got, err := Recent(context.Background(), m, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == "" || len(m.calls) != 1 {
+		t.Fatalf("got %q after %d calls", got, len(m.calls))
+	}
+	sent := m.calls[0]
+	if !strings.Contains(sent, "the latest request") || strings.Contains(sent, "the very first request") || len(sent) > m.window {
+		t.Errorf("sent %d chars, want the end of the session within the window", len(sent))
+	}
+}

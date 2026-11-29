@@ -35,7 +35,7 @@ type sessionEvent struct {
 }
 
 const (
-	indexFile    = "index-3.json"
+	indexFile    = "index-4.json"
 	digestBudget = 200000
 	strayMaxAge  = 24 * time.Hour
 	pressureWait = 30 * time.Second
@@ -161,9 +161,14 @@ func (e *engine) listLocal() ([]sessions.Session, error) {
 		all = append(all, list...)
 	}
 
+	live := sessions.LiveSessions(e.configDirs())
 	index := map[string]sessions.Session{}
 	for i := range all {
 		all[i].Machine = e.host
+		all[i].Live = nil
+		if l, ok := live[all[i].ID]; ok {
+			all[i].Live = &l
+		}
 		index[all[i].Path] = all[i]
 	}
 	if err := writeJSON(indexPath, index); err != nil {
@@ -171,6 +176,35 @@ func (e *engine) listLocal() ([]sessions.Session, error) {
 	}
 	sortRecent(all)
 	return all, errors.Join(errs...)
+}
+
+// configDirs are the Claude config dirs whose sessions/ records say which
+// sessions are open: every account's, and the dir around each stray store.
+func (e *engine) configDirs() []string {
+	var dirs []string
+	for _, a := range e.accountDirs() {
+		dirs = append(dirs, a.Dir)
+	}
+	for _, st := range e.stores() {
+		dirs = append(dirs, filepath.Dir(st.Dir))
+	}
+	return dirs
+}
+
+// checkClosed refuses to change a session on this machine that a running
+// claude has open, since it keeps appending to the transcript.
+func (e *engine) checkClosed(s sessions.Session) error {
+	if !e.isLocal(s) {
+		if s.Live != nil {
+			return fmt.Errorf("session %s is open in claude on %s (pid %d, %s); close it first", s.ID[:8], s.Machine, s.Live.PID, s.Live.Status)
+		}
+		return nil
+	}
+	dirs := append(e.configDirs(), filepath.Dir(s.Store))
+	if l, ok := sessions.LiveSessions(dirs)[s.ID]; ok {
+		return fmt.Errorf("session %s is open in claude (pid %d, %s); close it first", s.ID[:8], l.PID, l.Status)
+	}
+	return nil
 }
 
 func sortRecent(list []sessions.Session) {
@@ -292,7 +326,7 @@ func (e *engine) sendCached(s sessions.Session, send func(sessionEvent)) bool {
 	}
 	fresh := entry.Fresh(s.Size, s.ModTime, time.Now())
 	send(sessionEvent{Event: "summary", Key: s.Key(), Summary: &entry.Summary, Stale: !fresh})
-	return !fresh
+	return !fresh || entry.Summary.Recent == ""
 }
 
 func (e *engine) work(ctx context.Context, queue *workQueue, send func(sessionEvent)) {
@@ -308,7 +342,7 @@ func (e *engine) work(ctx context.Context, queue *workQueue, send func(sessionEv
 			continue
 		}
 		send(sessionEvent{Event: "working", Key: s.Key()})
-		sum, err := e.summarize(ctx, s)
+		sum, err := e.summarize(ctx, s, false)
 		if err != nil {
 			if ctx.Err() == nil {
 				send(sessionEvent{Event: "error", Key: s.Key(), Machine: s.Machine, Message: err.Error()})
@@ -319,20 +353,57 @@ func (e *engine) work(ctx context.Context, queue *workQueue, send func(sessionEv
 	}
 }
 
-func (e *engine) summarize(ctx context.Context, s sessions.Session) (summary.Summary, error) {
+// summarize writes a session's summary and its recent summary. A cached
+// summary that is still fresh only gets its missing recent part, unless
+// force is set.
+func (e *engine) summarize(ctx context.Context, s sessions.Session, force bool) (summary.Summary, error) {
 	text, err := e.digest(ctx, s)
 	if err != nil {
 		return summary.Summary{}, err
 	}
 	if strings.TrimSpace(text) == "" {
-		return summary.Summary{Title: s.Name(), Status: "unknown", Text: "Empty session.", Model: "none", Parts: 0}, nil
+		return summary.Summary{Title: s.Name(), Status: "unknown", Text: "Empty session.", Recent: "Nothing happened yet.", Model: "none"}, nil
 	}
-	sum, err := summary.Summarize(ctx, e.model, text)
-	if err != nil {
-		return summary.Summary{}, err
+
+	entry, ok := e.cache.Get(s.Machine, s.ID)
+	sum := entry.Summary
+	if force || !ok || !entry.Fresh(s.Size, s.ModTime, time.Now()) {
+		if sum, err = summary.Summarize(ctx, e.model, text); err != nil {
+			return summary.Summary{}, err
+		}
+		entry = summary.Entry{Size: s.Size, ModTime: s.ModTime, Created: time.Now()}
 	}
-	entry := summary.Entry{Size: s.Size, ModTime: s.ModTime, Created: time.Now(), Summary: sum}
+	recent, err := summary.Recent(ctx, e.model, text)
+	switch {
+	case err != nil:
+		sum.Recent = "No recent summary: " + err.Error()
+	case recent == "":
+		sum.Recent = "No recent summary: the model returned nothing."
+	default:
+		sum.Recent = recent
+	}
+	entry.Summary = sum
 	return sum, e.cache.Put(s.Machine, s.ID, entry)
+}
+
+const transcriptBudget = 4 << 20
+
+// transcript is the condensed conversation for reading, much longer than
+// what the model is given.
+func (e *engine) transcript(ctx context.Context, s sessions.Session) (string, error) {
+	if !e.isLocal(s) {
+		m, ok := e.machine(s.Machine)
+		if !ok {
+			return "", fmt.Errorf("no machine %q configured", s.Machine)
+		}
+		out, err := remoteOutput(ctx, m, "sessions", "digest", "--budget", strconv.Itoa(transcriptBudget), s.Path)
+		return string(out), err
+	}
+	turns, err := sessions.ReadTurns(s.Path)
+	if err != nil {
+		return "", err
+	}
+	return sessions.Condense(turns, transcriptBudget), nil
 }
 
 func (e *engine) digest(ctx context.Context, s sessions.Session) (string, error) {

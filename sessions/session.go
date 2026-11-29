@@ -4,6 +4,7 @@ package sessions
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,25 +19,28 @@ import (
 
 // Session is one transcript, identified by Machine and ID.
 type Session struct {
-	ID          string    `json:"id"`
-	Machine     string    `json:"machine"`
-	Store       string    `json:"store"`
-	Accounts    []string  `json:"accounts,omitempty"`
-	Project     string    `json:"project"`
-	Path        string    `json:"path"`
-	Cwd         string    `json:"cwd"`
-	Branch      string    `json:"branch,omitempty"`
-	Entrypoint  string    `json:"entrypoint,omitempty"`
-	Automated   bool      `json:"automated,omitempty"`
-	Title       string    `json:"title,omitempty"`
-	FirstPrompt string    `json:"firstPrompt,omitempty"`
-	LastPrompt  string    `json:"lastPrompt,omitempty"`
-	Prompts     int       `json:"prompts"`
-	Subagents   int       `json:"subagents"`
-	Started     time.Time `json:"started"`
-	Ended       time.Time `json:"ended"`
-	Size        int64     `json:"size"`
-	ModTime     time.Time `json:"modTime"`
+	ID           string    `json:"id"`
+	Machine      string    `json:"machine"`
+	Store        string    `json:"store"`
+	Accounts     []string  `json:"accounts,omitempty"`
+	Project      string    `json:"project"`
+	Path         string    `json:"path"`
+	Cwd          string    `json:"cwd"`
+	Branch       string    `json:"branch,omitempty"`
+	Entrypoint   string    `json:"entrypoint,omitempty"`
+	Automated    bool      `json:"automated,omitempty"`
+	Title        string    `json:"title,omitempty"`
+	FirstPrompt  string    `json:"firstPrompt,omitempty"`
+	LastPrompt   string    `json:"lastPrompt,omitempty"`
+	Prompts      int       `json:"prompts"`
+	Subagents    int       `json:"subagents"`
+	Started      time.Time `json:"started"`
+	LastPromptAt time.Time `json:"lastPromptAt"`
+	LastReplyAt  time.Time `json:"lastReplyAt"`
+	Ended        time.Time `json:"ended"`
+	Live         *Live     `json:"live,omitempty"`
+	Size         int64     `json:"size"`
+	ModTime      time.Time `json:"modTime"`
 }
 
 // Key is unique across machines and stores. A session copied into a
@@ -166,7 +170,12 @@ func readMeta(s *Session) error {
 					s.FirstPrompt = clip(p, 300)
 				}
 				s.LastPrompt = clip(p, 300)
+				s.LastPromptAt = l.Timestamp
 				s.Prompts++
+			}
+		case "assistant":
+			if !l.IsSidechain && bytes.Contains(l.Message, textBlock) {
+				s.LastReplyAt = l.Timestamp
 			}
 		}
 	})
@@ -177,6 +186,8 @@ func readMeta(s *Session) error {
 	s.Clean()
 	return err
 }
+
+var textBlock = []byte(`"type":"text"`)
 
 // prompt returns what the person typed in a user line, or "" for tool
 // results, meta lines and command wrappers.
@@ -266,6 +277,11 @@ func (s *Session) Clean() {
 	}
 	for i := range s.Accounts {
 		s.Accounts[i] = Printable(s.Accounts[i])
+	}
+	if s.Live != nil {
+		live := *s.Live
+		live.Status, live.Name = Printable(live.Status), Printable(live.Name)
+		s.Live = &live
 	}
 }
 

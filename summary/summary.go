@@ -32,6 +32,7 @@ type Summary struct {
 	Model   string `json:"model"`
 	Parts   int    `json:"parts"`
 	Skipped int    `json:"skipped,omitempty"`
+	Recent  string `json:"recent,omitempty"`
 }
 
 const (
@@ -41,6 +42,8 @@ const (
 Title: <at most 8 words naming the work>
 Status: <done, in progress, blocked or unknown>
 Summary: <3 to 5 sentences: the goal, what was done, key decisions, and what is left>`
+
+	recentSystem = `You read the end of a transcript of a coding session between a user and Claude, an AI coding assistant. Lines starting with [ are tool calls. In 2 or 3 plain sentences, say what was being worked on most recently, the last thing Claude did or reported, and what is waiting on the user, if anything. No preamble.`
 
 	overhead = 200
 	maxDepth = 6
@@ -91,6 +94,31 @@ func Summarize(ctx context.Context, m Model, transcript string) (Summary, error)
 	s := parse(out)
 	s.Model, s.Parts, s.Skipped = m.Name(), parts, skipped
 	return s, nil
+}
+
+// Recent describes where a session ended, from the last window's worth of
+// its transcript.
+func Recent(ctx context.Context, m Model, transcript string) (string, error) {
+	room := m.Window() - len(recentSystem) - overhead
+	if room < 1 {
+		return "", fmt.Errorf("%s: window too small", m.Name())
+	}
+	tail := transcript
+	if len(tail) > room {
+		tail = tail[len(tail)-room:]
+		if i := strings.IndexByte(tail, '\n'); i >= 0 && i < len(tail)-1 {
+			tail = tail[i+1:]
+		}
+		tail = strings.ToValidUTF8(tail, "")
+	}
+	out, err := m.Complete(ctx, recentSystem, tail)
+	if errors.Is(err, ErrTooLong) && len(tail) > room/4 {
+		return Recent(ctx, m, strings.ToValidUTF8(tail[len(tail)/2:], ""))
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(printable(out)), nil
 }
 
 // noteParts splits text into window-sized parts and notes each. A part the
@@ -155,13 +183,17 @@ func split(text string, size int) []string {
 
 func startsRune(b byte) bool { return b&0xC0 != 0x80 }
 
-func parse(out string) Summary {
-	out = strings.Map(func(r rune) rune {
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
 		if r == utf8.RuneError || r != '\n' && r != '\t' && unicode.IsControl(r) {
 			return -1
 		}
 		return r
-	}, out)
+	}, s)
+}
+
+func parse(out string) Summary {
+	out = printable(out)
 	s := Summary{Status: "unknown"}
 	var body []string
 	inSummary := false
