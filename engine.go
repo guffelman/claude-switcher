@@ -35,7 +35,7 @@ type sessionEvent struct {
 }
 
 const (
-	indexFile    = "index-3.json"
+	indexFile    = "index-4.json"
 	digestBudget = 200000
 	strayMaxAge  = 24 * time.Hour
 	pressureWait = 30 * time.Second
@@ -292,7 +292,7 @@ func (e *engine) sendCached(s sessions.Session, send func(sessionEvent)) bool {
 	}
 	fresh := entry.Fresh(s.Size, s.ModTime, time.Now())
 	send(sessionEvent{Event: "summary", Key: s.Key(), Summary: &entry.Summary, Stale: !fresh})
-	return !fresh
+	return !fresh || entry.Summary.Recent == ""
 }
 
 func (e *engine) work(ctx context.Context, queue *workQueue, send func(sessionEvent)) {
@@ -308,7 +308,7 @@ func (e *engine) work(ctx context.Context, queue *workQueue, send func(sessionEv
 			continue
 		}
 		send(sessionEvent{Event: "working", Key: s.Key()})
-		sum, err := e.summarize(ctx, s)
+		sum, err := e.summarize(ctx, s, false)
 		if err != nil {
 			if ctx.Err() == nil {
 				send(sessionEvent{Event: "error", Key: s.Key(), Machine: s.Machine, Message: err.Error()})
@@ -319,19 +319,30 @@ func (e *engine) work(ctx context.Context, queue *workQueue, send func(sessionEv
 	}
 }
 
-func (e *engine) summarize(ctx context.Context, s sessions.Session) (summary.Summary, error) {
+// summarize writes a session's summary and its recent summary. A cached
+// summary that is still fresh only gets its missing recent part, unless
+// force is set.
+func (e *engine) summarize(ctx context.Context, s sessions.Session, force bool) (summary.Summary, error) {
 	text, err := e.digest(ctx, s)
 	if err != nil {
 		return summary.Summary{}, err
 	}
 	if strings.TrimSpace(text) == "" {
-		return summary.Summary{Title: s.Name(), Status: "unknown", Text: "Empty session.", Model: "none", Parts: 0}, nil
+		return summary.Summary{Title: s.Name(), Status: "unknown", Text: "Empty session.", Recent: "Nothing happened yet.", Model: "none"}, nil
 	}
-	sum, err := summary.Summarize(ctx, e.model, text)
-	if err != nil {
+
+	entry, ok := e.cache.Get(s.Machine, s.ID)
+	sum := entry.Summary
+	if force || !ok || !entry.Fresh(s.Size, s.ModTime, time.Now()) {
+		if sum, err = summary.Summarize(ctx, e.model, text); err != nil {
+			return summary.Summary{}, err
+		}
+		entry = summary.Entry{Size: s.Size, ModTime: s.ModTime, Created: time.Now()}
+	}
+	if sum.Recent, err = summary.Recent(ctx, e.model, text); err != nil {
 		return summary.Summary{}, err
 	}
-	entry := summary.Entry{Size: s.Size, ModTime: s.ModTime, Created: time.Now(), Summary: sum}
+	entry.Summary = sum
 	return sum, e.cache.Put(s.Machine, s.ID, entry)
 }
 

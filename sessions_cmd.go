@@ -164,20 +164,20 @@ func showCmd(ctx context.Context, e *engine, args []string, out io.Writer) error
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
 		s := list[0]
 		entry, ok := e.cache.Get(s.Machine, s.ID)
-		if !ok || *again || !entry.Fresh(s.Size, s.ModTime, time.Now()) {
+		if !ok || *again || !entry.Fresh(s.Size, s.ModTime, time.Now()) || entry.Summary.Recent == "" {
 			if err := e.useModel(*provider); err != nil {
 				return err
 			}
-			sum, err := e.summarize(ctx, s)
+			sum, err := e.summarize(ctx, s, *again)
 			if err != nil {
 				return err
 			}
 			entry.Summary = sum
 		}
-		fmt.Fprintf(out, "%s\n%s\n\nid       %s\nmachine  %s\ndir      %s\nbranch   %s\nstarted  %s\nupdated  %s\nprompts  %d, subagents %d, %s\nstatus   %s (by %s, %d parts)\n\n%s\n",
+		fmt.Fprintf(out, "%s\n%s\n\nid       %s\nmachine  %s\ndir      %s\nbranch   %s\nstarted  %s\nupdated  %s\nprompts  %d, subagents %d, %s\nstatus   %s (by %s, %d parts)\n\n%s\n\nRecently: %s\n",
 			entry.Summary.Title, strings.Repeat("─", len([]rune(entry.Summary.Title))), s.ID, s.Machine, s.Cwd, s.Branch,
 			s.Started.Local().Format(time.DateTime), s.ModTime.Local().Format(time.DateTime),
-			s.Prompts, s.Subagents, humanSize(s.Size), entry.Summary.Status, entry.Summary.Model, entry.Summary.Parts, entry.Summary.Text)
+			s.Prompts, s.Subagents, humanSize(s.Size), entry.Summary.Status, entry.Summary.Model, entry.Summary.Parts, entry.Summary.Text, entry.Summary.Recent)
 		return nil
 	})
 }
@@ -541,7 +541,7 @@ func (e *engine) merge(ctx context.Context, list []sessions.Session, account, di
 	for i, s := range list {
 		entry, ok := e.cache.Get(s.Machine, s.ID)
 		if !ok {
-			sum, err := e.summarize(ctx, s)
+			sum, err := e.summarize(ctx, s, false)
 			if err != nil {
 				return fmt.Errorf("summarizing %s: %w", s.ID[:8], err)
 			}

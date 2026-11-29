@@ -83,10 +83,13 @@ On Windows, folders are shared with directory junctions, which need no admin rig
 
 ```
 Sessions 40 (+2285 automated, h shows)  summarizing · 12 summarized, 28 to go · apple · open as auto
-  ✓ 2h    mac          ~/code/uploader      Retry uploads with backoff
-  … 3h    mac          ~/code/site          Fix the login redirect
-  · 1d    desktop      ~/src/game           Shader cache rebuild
+    you     claude  machine  directory            session
+  ✓ 2h      2h      mac      ~/code/uploader      Retry uploads with backoff
+  … 3h      1h      mac      …/site/web/admin     Fix the login redirect
+  · 1d      1d      desktop  ~/src/game           Shader cache rebuild
 ```
+
+`you` is the time since your last prompt and `claude` the time since Claude's last reply. Long directories keep their last folders; point the mouse at one to scroll the whole path. The pane below the list shows the selected session's summary and a separate summary of where it ended.
 
 | Key | Does |
 | --- | --- |
@@ -99,6 +102,7 @@ Sessions 40 (+2285 automated, h shows)  summarizing · 12 summarized, 28 to go �
 | `r` | summarize again |
 | `h` | show or hide automated runs (`claude -p` and SDK sessions) |
 | `/` | filter by title, directory, machine, id or summary text |
+| mouse | click to select, wheel to scroll, hover a directory to read all of it |
 
 The same actions work from the command line, where `<ref>` is a session id or a unique prefix, optionally `machine:id`:
 

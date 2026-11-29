@@ -50,6 +50,9 @@ func TestScanStore(t *testing.T) {
 	if !s.Started.Equal(time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)) || !s.Ended.Equal(time.Date(2026, 11, 20, 10, 6, 0, 0, time.UTC)) {
 		t.Errorf("started=%v ended=%v", s.Started, s.Ended)
 	}
+	if !s.LastPromptAt.Equal(time.Date(2026, 11, 20, 10, 6, 0, 0, time.UTC)) || !s.LastReplyAt.Equal(time.Date(2026, 11, 20, 10, 5, 0, 0, time.UTC)) {
+		t.Errorf("last prompt %v, last reply %v", s.LastPromptAt, s.LastReplyAt)
+	}
 	if s.Size == 0 || s.Project != "-Users-me-proj" {
 		t.Errorf("size=%d project=%q", s.Size, s.Project)
 	}

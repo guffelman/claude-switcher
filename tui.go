@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -63,7 +64,12 @@ const (
 	confirming
 )
 
-const detailLines = 9
+const (
+	detailLines  = 13
+	listTop      = 2
+	marqueeEvery = 120 * time.Millisecond
+	marqueeGap   = "   ·   "
+)
 
 var (
 	dim     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
@@ -73,7 +79,18 @@ var (
 	head    = lipgloss.NewStyle().Bold(true)
 	pick    = lipgloss.NewStyle().Reverse(true)
 	mark    = lipgloss.NewStyle().Foreground(lipgloss.Color("5"))
+	accent  = lipgloss.NewStyle().Foreground(lipgloss.Color("12")).Bold(true)
+	label   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	section = lipgloss.NewStyle().Foreground(lipgloss.Color("12")).Bold(true)
 )
+
+var statusStyles = map[string]lipgloss.Style{
+	"done":        lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("2")),
+	"in progress": lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("3")),
+	"blocked":     lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Background(lipgloss.Color("1")),
+}
+
+type marqueeMsg int
 
 type browser struct {
 	e        *engine
@@ -93,6 +110,9 @@ type browser struct {
 	accounts []Account
 	account  int
 	status   string
+	hover    int
+	scroll   int
+	tickGen  int
 	listed   bool
 	done     bool
 	after    func() error
@@ -107,12 +127,12 @@ func browse(e *engine) error {
 
 	b := &browser{
 		e: e, ctx: ctx, byKey: map[string]*item{}, marked: map[string]bool{},
-		accounts: e.accounts(), account: -1, input: textinput.New(),
+		accounts: e.accounts(), account: -1, input: textinput.New(), hover: -1,
 	}
 	if modelErr != nil {
 		b.status = "summaries off: " + modelErr.Error()
 	}
-	p := tea.NewProgram(b, tea.WithAltScreen())
+	p := tea.NewProgram(b, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	go e.run(ctx, false, modelErr == nil, func(ev sessionEvent) { p.Send(evMsg(ev)) })
 
 	if _, err := p.Run(); err != nil {
@@ -138,8 +158,51 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		b.finish(msg)
 	case tea.KeyMsg:
 		return b.key(msg)
+	case tea.MouseMsg:
+		return b.mouse(msg)
+	case marqueeMsg:
+		if int(msg) != b.tickGen || b.hover < 0 {
+			return b, nil
+		}
+		b.scroll++
+		return b, b.tick()
 	}
 	return b, nil
+}
+
+// mouse selects rows on click, scrolls on the wheel, and scrolls the full
+// path of the row under the pointer when it is too long for its column.
+func (b *browser) mouse(m tea.MouseMsg) (tea.Model, tea.Cmd) {
+	row := b.top + m.Y - listTop
+	onRow := m.Y >= listTop && m.Y < listTop+b.listHeight() && row < len(b.view)
+	switch {
+	case m.Button == tea.MouseButtonWheelUp:
+		b.cursor = max(b.cursor-3, 0)
+	case m.Button == tea.MouseButtonWheelDown:
+		b.cursor = min(b.cursor+3, max(len(b.view)-1, 0))
+	case m.Action == tea.MouseActionPress && m.Button == tea.MouseButtonLeft && onRow:
+		b.cursor = row
+	}
+
+	c := b.columns()
+	hover := -1
+	if onRow && m.X >= c.dirX && m.X < c.dirX+c.dir && lipgloss.Width(shortDir(b.view[row].s.Cwd)) > c.dir {
+		hover = row
+	}
+	if hover == b.hover {
+		return b, nil
+	}
+	b.hover, b.scroll = hover, 0
+	b.tickGen++
+	if hover < 0 {
+		return b, nil
+	}
+	return b, b.tick()
+}
+
+func (b *browser) tick() tea.Cmd {
+	gen := b.tickGen
+	return tea.Tick(marqueeEvery, func(time.Time) tea.Msg { return marqueeMsg(gen) })
 }
 
 func (b *browser) event(ev sessionEvent) {
@@ -297,7 +360,7 @@ func (b *browser) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			sel.working, sel.err = true, ""
 			s := sel.s
 			return b, func() tea.Msg {
-				sum, err := b.e.summarize(b.ctx, s)
+				sum, err := b.e.summarize(b.ctx, s, true)
 				if err != nil {
 					return evMsg{Event: "error", Key: s.Key(), Message: err.Error()}
 				}
@@ -426,7 +489,7 @@ func (b *browser) move(s sessions.Session, target string) tea.Cmd {
 }
 
 func (b *browser) listHeight() int {
-	return max(b.height-detailLines-4, 3)
+	return max(b.height-detailLines-5, 3)
 }
 
 func (b *browser) View() string {
@@ -435,6 +498,8 @@ func (b *browser) View() string {
 	}
 	var out strings.Builder
 	out.WriteString(b.header())
+	out.WriteString("\n")
+	out.WriteString(b.columnHeader())
 	out.WriteString("\n")
 
 	h := b.listHeight()
@@ -446,7 +511,7 @@ func (b *browser) View() string {
 	}
 	for i := b.top; i < b.top+h; i++ {
 		if i < len(b.view) {
-			out.WriteString(b.line(b.view[i], i == b.cursor))
+			out.WriteString(b.line(i))
 		}
 		out.WriteString("\n")
 	}
@@ -464,7 +529,7 @@ func (b *browser) header() string {
 		if it.s.Automated {
 			bots++
 		}
-		if it.sum != nil && !it.stale {
+		if it.sum != nil && !it.stale && it.sum.Recent != "" {
 			done++
 		} else {
 			pending++
@@ -493,17 +558,93 @@ func (b *browser) header() string {
 	return truncateWidth(left+info, b.width)
 }
 
-func (b *browser) line(it *item, current bool) string {
+// columns are the widths and start of each list column. The machine
+// column fits the longest machine name; the directory column takes a
+// third of what is left, and the title the rest.
+type columns struct {
+	machine, dir, dirX int
+}
+
+const (
+	rowPrefix  = 4
+	timeWidth  = 8
+	maxMachine = 28
+)
+
+func (b *browser) columns() columns {
+	machine := len("machine")
+	for _, it := range b.view {
+		machine = max(machine, lipgloss.Width(it.s.Machine))
+	}
+	machine = min(machine, maxMachine)
+	fixed := rowPrefix + 2*timeWidth + machine + 1
+	dir := min(max((b.width-fixed)/3, 16), 48)
+	return columns{machine: machine, dir: dir, dirX: fixed}
+}
+
+func (b *browser) columnHeader() string {
+	c := b.columns()
+	text := fmt.Sprintf("%*s%-*s%-*s%-*s %-*s %s", rowPrefix, "", timeWidth, "you", timeWidth, "claude", c.machine, "machine", c.dir, "directory", "session")
+	return label.Render(truncateWidth(text, b.width))
+}
+
+func (b *browser) line(i int) string {
+	it := b.view[i]
+	c := b.columns()
 	marker := "  "
 	if b.marked[it.s.Key()] {
 		marker = mark.Render("• ")
 	}
-	text := fmt.Sprintf("%-5s %-12s %-30s %s", ago(it.s.ModTime), clipEnd(it.s.Machine, 12), clipRunes(shortDir(it.s.Cwd), 30), it.title())
-	text = truncateWidth(text, b.width-5)
-	if current {
+	dir := compactPath(shortDir(it.s.Cwd), c.dir)
+	if i == b.hover {
+		dir = marquee(shortDir(it.s.Cwd), c.dir, b.scroll)
+	}
+	text := fmt.Sprintf("%-*s%-*s%-*s %s %s", timeWidth, since(it.s.LastPromptAt), timeWidth, since(it.s.LastReplyAt),
+		c.machine, clipEnd(it.s.Machine, c.machine), padRight(dir, c.dir), it.title())
+	text = truncateWidth(text, b.width-rowPrefix)
+	if i == b.cursor {
 		text = pick.Render(text)
 	}
 	return marker + it.glyph() + " " + text
+}
+
+func since(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return ago(t)
+}
+
+// compactPath fits a path into width by dropping whole leading folders,
+// so the end of the path, the part that names the project, stays readable.
+func compactPath(p string, width int) string {
+	if lipgloss.Width(p) <= width {
+		return p
+	}
+	parts := strings.Split(p, "/")
+	for i := 1; i < len(parts); i++ {
+		short := "…/" + strings.Join(parts[i:], "/")
+		if lipgloss.Width(short) <= width {
+			return short
+		}
+	}
+	return clipRunes(p, width)
+}
+
+// marquee shows a width-wide window onto p that moves step characters
+// along, wrapping around, so a long path can be read in a narrow column.
+func marquee(p string, width, step int) string {
+	loop := []rune(p + marqueeGap)
+	start := step % len(loop)
+	out := make([]rune, 0, width)
+	for i := 0; len(out) < width; i++ {
+		out = append(out, loop[(start+i)%len(loop)])
+	}
+	return string(out)
+}
+
+func padRight(s string, width int) string {
+	return s + strings.Repeat(" ", max(width-lipgloss.Width(s), 0))
 }
 
 func (b *browser) detail() string {
@@ -512,30 +653,78 @@ func (b *browser) detail() string {
 		return strings.Repeat("\n", detailLines-1)
 	}
 	s := it.s
-	lines := []string{head.Render(it.title())}
-	meta := fmt.Sprintf("%s · %s · branch %s · %d prompts · %d subagents · %s · %s", s.Machine, shortDir(s.Cwd), orDash(s.Branch), s.Prompts, s.Subagents, humanSize(s.Size), s.ID)
-	lines = append(lines, dim.Render(truncateWidth(meta, b.width)))
-	if len(s.Accounts) == 0 && b.e.isLocal(s) {
-		lines = append(lines, working.Render(truncateWidth("from a store outside your accounts: "+sessions.Printable(shortDir(s.Store)), b.width)))
+	w := b.width
+
+	title := accent.Render(it.title())
+	if it.sum != nil {
+		title += "  " + badge(it.sum.Status)
 	}
+	lines := []string{truncateWidth(title, w)}
+	lines = append(lines, truncateWidth(fields(
+		"machine", s.Machine, "dir", shortDir(s.Cwd), "branch", orDash(s.Branch)), w))
+	lines = append(lines, truncateWidth(fields(
+		"you", since(s.LastPromptAt)+" ago", "claude", since(s.LastReplyAt)+" ago",
+		"started", s.Started.Local().Format("Jan 2 15:04"), "prompts", fmt.Sprint(s.Prompts),
+		"subagents", fmt.Sprint(s.Subagents), "size", humanSize(s.Size), "id", s.ID[:8]), w))
+	if len(s.Accounts) == 0 && b.e.isLocal(s) {
+		lines = append(lines, working.Render(truncateWidth("from a store outside your accounts: "+sessions.Printable(shortDir(s.Store)), w)))
+	}
+
 	switch {
 	case it.sum != nil:
-		status := fmt.Sprintf("%s · by %s, %d parts", it.sum.Status, it.sum.Model, it.sum.Parts)
+		note := fmt.Sprintf("by %s, %d parts", it.sum.Model, it.sum.Parts)
 		if it.stale {
-			status += " · older summary, session changed since"
+			note += " · session changed since"
 		}
-		lines = append(lines, dim.Render(status))
-		lines = append(lines, wrap(it.sum.Text, b.width)...)
+		lines = append(lines, "", section.Render("Summary")+"  "+dim.Render(note))
+		lines = append(lines, indent(wrap(it.sum.Text, w-2), 4)...)
+		lines = append(lines, "", section.Render("Recently"))
+		recent := it.sum.Recent
+		if recent == "" {
+			recent = dim.Render("on its way")
+		}
+		lines = append(lines, indent(wrap(recent, w-2), 3)...)
 	case it.err != "":
-		lines = append(lines, bad.Render(truncateWidth(it.err, b.width)))
+		lines = append(lines, "", bad.Render(truncateWidth(it.err, w)))
 	default:
-		lines = append(lines, dim.Render("waiting for a summary · first prompt:"))
-		lines = append(lines, wrap(s.FirstPrompt, b.width)...)
+		lines = append(lines, "", section.Render("First prompt")+"  "+dim.Render("waiting for a summary"))
+		lines = append(lines, indent(wrap(s.FirstPrompt, w-2), 4)...)
 	}
 	for len(lines) < detailLines {
 		lines = append(lines, "")
 	}
 	return strings.Join(lines[:detailLines], "\n")
+}
+
+func badge(status string) string {
+	st, ok := statusStyles[status]
+	if !ok {
+		return dim.Render(status)
+	}
+	return st.Render(" " + status + " ")
+}
+
+// fields renders label/value pairs as "label value · label value".
+func fields(kv ...string) string {
+	var parts []string
+	for i := 0; i+1 < len(kv); i += 2 {
+		parts = append(parts, label.Render(kv[i])+" "+kv[i+1])
+	}
+	return strings.Join(parts, label.Render("  ·  "))
+}
+
+// indent prefixes each line with two spaces and keeps at most n lines,
+// marking the cut with an ellipsis.
+func indent(lines []string, n int) []string {
+	if len(lines) > n {
+		lines = lines[:n]
+		lines[n-1] += dim.Render(" …")
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = "  " + l
+	}
+	return out
 }
 
 func (b *browser) footer() string {
