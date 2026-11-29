@@ -274,7 +274,7 @@ func (s *Session) Clean() {
 // id's file, and no control characters in its path or store.
 func (s Session) Plausible() bool {
 	return ValidID(s.ID) &&
-		strings.HasSuffix(s.Path, "/"+s.ID+".jsonl") &&
+		(strings.HasSuffix(s.Path, "/"+s.ID+".jsonl") || strings.HasSuffix(s.Path, `\`+s.ID+".jsonl")) &&
 		Printable(s.Path) == s.Path && !strings.ContainsAny(s.Path, "\n\t") &&
 		Printable(s.Store) == s.Store && !strings.ContainsAny(s.Store, "\n\t")
 }

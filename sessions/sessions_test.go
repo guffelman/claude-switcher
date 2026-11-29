@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -107,26 +108,27 @@ func TestProjectDirName(t *testing.T) {
 func TestMoveRefilesTranscriptAndSidecar(t *testing.T) {
 	dir := fixtureStore(t)
 	s := mustOne(t, dir)
-	moved, err := Move(s, "/Users/me/other")
+	other := absPath("/Users/me/other")
+	moved, err := Move(s, other)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "-Users-me-other", fixtureID+".jsonl")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ProjectDirName(other), fixtureID+".jsonl")); err != nil {
 		t.Error(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "-Users-me-other", fixtureID, "subagents", "agent-1.jsonl")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ProjectDirName(other), fixtureID, "subagents", "agent-1.jsonl")); err != nil {
 		t.Error(err)
 	}
 	if _, err := os.Stat(s.Path); !os.IsNotExist(err) {
 		t.Errorf("old transcript still there: %v", err)
 	}
-	if moved.Project != "-Users-me-other" || moved.Path != filepath.Join(dir, "-Users-me-other", fixtureID+".jsonl") {
+	if moved.Project != ProjectDirName(other) || moved.Path != filepath.Join(dir, ProjectDirName(other), fixtureID+".jsonl") {
 		t.Errorf("moved = %+v", moved)
 	}
-	if again := mustOne(t, dir); again.Cwd != "/Users/me/other" {
+	if again := mustOne(t, dir); again.Cwd != other {
 		t.Errorf("recorded cwd after move = %q; resume would cd to the old dir", again.Cwd)
 	}
-	if _, err := Move(moved, "/Users/me/other"); err == nil {
+	if _, err := Move(moved, other); err == nil {
 		t.Error("moving onto itself should fail")
 	}
 	if _, err := Move(moved, "../elsewhere"); err == nil {
@@ -138,11 +140,11 @@ func TestCopyToStoreLeavesOriginal(t *testing.T) {
 	src := fixtureStore(t)
 	dst := t.TempDir()
 	s := mustOne(t, src)
-	c, err := CopyTo(s, Store{Dir: dst}, s.Cwd)
+	c, err := CopyTo(s, Store{Dir: dst}, absPath(s.Cwd))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{s.Path, c.Path, filepath.Join(dst, "-Users-me-proj", fixtureID, "subagents", "agent-1.jsonl")} {
+	for _, p := range []string{s.Path, c.Path, filepath.Join(dst, ProjectDirName(absPath(s.Cwd)), fixtureID, "subagents", "agent-1.jsonl")} {
 		if _, err := os.Stat(p); err != nil {
 			t.Error(err)
 		}
@@ -187,6 +189,14 @@ func TestFindStrayStores(t *testing.T) {
 	}
 }
 
+// absPath turns a Unix-style test path into an absolute path on this OS.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + filepath.FromSlash(p)
+	}
+	return p
+}
+
 func mustOne(t *testing.T, dir string) Session {
 	t.Helper()
 	list, err := ScanStore(Store{Dir: dir}, nil)
@@ -204,15 +214,16 @@ func TestExportImportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	id, err := Import(strings.NewReader(buf.String()), Store{Dir: dst}, "/home/me/proj", s.Cwd)
+	proj := absPath("/home/me/proj")
+	id, err := Import(strings.NewReader(buf.String()), Store{Dir: dst}, proj, s.Cwd)
 	if err != nil || id != fixtureID {
 		t.Fatalf("import: %q %v", id, err)
 	}
 	got := mustOne(t, dst)
-	if got.Project != "-home-me-proj" || got.Cwd != "/home/me/proj" || got.Subagents != 1 || got.Title != "Uploader retry" {
+	if got.Project != ProjectDirName(proj) || got.Cwd != proj || got.Subagents != 1 || got.Title != "Uploader retry" {
 		t.Errorf("imported %+v", got)
 	}
-	if _, err := Import(strings.NewReader(buf.String()), Store{Dir: dst}, "/home/me/proj", s.Cwd); err == nil {
+	if _, err := Import(strings.NewReader(buf.String()), Store{Dir: dst}, proj, s.Cwd); err == nil {
 		t.Error("second import should refuse to overwrite")
 	}
 }
@@ -264,6 +275,10 @@ func TestPlausibleRejectsForgedRemoteRows(t *testing.T) {
 	good := Session{ID: fixtureID, Path: "/home/me/.claude/projects/-x/" + fixtureID + ".jsonl", Store: "/home/me/.claude/projects"}
 	if !good.Plausible() {
 		t.Fatal("a normal row was rejected")
+	}
+	win := Session{ID: fixtureID, Path: `C:\Users\me\.claude\projects\C--x\` + fixtureID + ".jsonl", Store: `C:\Users\me\.claude\projects`}
+	if !win.Plausible() {
+		t.Error("a row from a Windows machine was rejected")
 	}
 	for name, s := range map[string]Session{
 		"escape in path":  {ID: fixtureID, Path: "/x\x1b[2J/" + fixtureID + ".jsonl"},
