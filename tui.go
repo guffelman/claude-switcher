@@ -125,6 +125,7 @@ type browser struct {
 	inbox    bool
 	sortBy   int
 	pending  func() (tea.Model, tea.Cmd)
+	target   *sessions.Session
 	preview  viewport.Model
 	pvTitle  string
 	pvKey    string
@@ -149,7 +150,7 @@ func browse(e *engine) error {
 	if modelErr != nil {
 		b.status = "summaries off: " + modelErr.Error()
 	}
-	p := tea.NewProgram(b, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(b, tea.WithAltScreen(), tea.WithMouseAllMotion())
 	go e.run(ctx, false, modelErr == nil, func(ev sessionEvent) { p.Send(evMsg(ev)) })
 
 	if _, err := p.Run(); err != nil {
@@ -186,7 +187,7 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			b.preview.SetContent(bad.Render(msg.err.Error()))
 			return b, nil
 		}
-		b.preview.SetContent(renderTranscript(msg.text, b.width))
+		b.preview.SetContent(renderTranscript(sessions.Printable(msg.text), b.width))
 		b.preview.GotoBottom()
 		return b, nil
 	case marqueeMsg:
@@ -206,6 +207,9 @@ func (b *browser) mouse(m tea.MouseMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		b.preview, cmd = b.preview.Update(m)
 		return b, cmd
+	}
+	if b.mode != normal {
+		return b, nil
 	}
 	row := b.top + m.Y - listTop
 	onRow := m.Y >= listTop && m.Y < listTop+b.listHeight() && row < len(b.view)
@@ -304,6 +308,7 @@ func (b *browser) event(ev sessionEvent) {
 	case "summary":
 		if it := b.byKey[ev.Key]; it != nil {
 			it.sum, it.stale, it.working, it.err = ev.Summary, ev.Stale, false, ""
+			b.refilter()
 		}
 	case "working":
 		if it := b.byKey[ev.Key]; it != nil {
@@ -380,6 +385,8 @@ func waiting(it *item) bool {
 }
 
 func (b *browser) refilter() {
+	b.hover = -1
+	b.tickGen++
 	slices.SortStableFunc(b.items, b.order)
 	var cur string
 	if sel := b.selected(); sel != nil {
@@ -499,10 +506,12 @@ func (b *browser) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "d":
 		if sel != nil {
+			b.target = &sel.s
 			b.startPrompt(confirming, "trash \""+sel.title()+"\"? y/n ", "")
 		}
 	case "m":
 		if sel != nil {
+			b.target = &sel.s
 			b.startPrompt(moving, "move to [machine:]dir: ", sel.s.Cwd)
 		}
 	case "M":
@@ -569,8 +578,10 @@ func (b *browser) guardOpen(s sessions.Session, open func() (tea.Model, tea.Cmd)
 	return b, nil
 }
 
+// prompt handles keys while a prompt is open. Trash and move act on the
+// session that was selected when the prompt opened, kept in b.target, not
+// whatever row the cursor is on now.
 func (b *browser) prompt(k tea.KeyMsg) (tea.Model, tea.Cmd) {
-	sel := b.selected()
 	if b.mode == confirmingOpen {
 		b.mode = normal
 		open := b.pending
@@ -582,10 +593,12 @@ func (b *browser) prompt(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if b.mode == confirming {
 		b.mode = normal
-		if k.String() != "y" || sel == nil {
+		target := b.target
+		b.target = nil
+		if k.String() != "y" || target == nil {
 			return b, nil
 		}
-		s := sel.s
+		s := *target
 		return b, func() tea.Msg {
 			err := b.e.remove(b.ctx, s)
 			if err != nil {
@@ -601,19 +614,16 @@ func (b *browser) prompt(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			b.filter = ""
 			b.refilter()
 		}
-		b.mode = normal
+		b.mode, b.target = normal, nil
 		return b, nil
 	case "enter":
 		value := strings.TrimSpace(b.input.Value())
-		m := b.mode
-		b.mode = normal
-		if m == filtering {
+		m, target := b.mode, b.target
+		b.mode, b.target = normal, nil
+		if m == filtering || target == nil || value == "" {
 			return b, nil
 		}
-		if sel == nil || value == "" {
-			return b, nil
-		}
-		return b, b.move(sel.s, value)
+		return b, b.move(*target, value)
 	}
 	var cmd tea.Cmd
 	b.input, cmd = b.input.Update(k)
@@ -792,7 +802,7 @@ func (b *browser) line(i int) string {
 		marker = mark.Render("• ")
 	}
 	dir := compactPath(shortDir(it.s.Cwd), c.dir)
-	if sortModes[b.sortBy] == "project" && b.filter == "" && i > 0 && b.view[i-1].s.Cwd == it.s.Cwd {
+	if sortModes[b.sortBy] == "project" && b.filter == "" && i > b.top && b.view[i-1].s.Cwd == it.s.Cwd {
 		dir = label.Render("  〃")
 	}
 	if i == b.hover {

@@ -113,7 +113,7 @@ func Recent(ctx context.Context, m Model, transcript string) (string, error) {
 	}
 	out, err := m.Complete(ctx, recentSystem, tail)
 	if errors.Is(err, ErrTooLong) && len(tail) > room/4 {
-		return Recent(ctx, m, tail[len(tail)/2:])
+		return Recent(ctx, m, strings.ToValidUTF8(tail[len(tail)/2:], ""))
 	}
 	if err != nil {
 		return "", err

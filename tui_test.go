@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/guffelman/claude-switcher/sessions"
@@ -146,5 +147,57 @@ func TestCheckClosedRefusesAnOpenSession(t *testing.T) {
 	closed := sessions.Session{ID: "11111111-0000-4000-8000-000000000001", Machine: "here"}
 	if err := e.checkClosed(closed); err != nil {
 		t.Errorf("closed session refused: %v", err)
+	}
+}
+
+func testBrowser(items ...*item) *browser {
+	b := &browser{e: &engine{}, width: 120, height: 40, hover: -1, byKey: map[string]*item{}, marked: map[string]bool{}, input: textinput.New()}
+	for _, it := range items {
+		b.items = append(b.items, it)
+		b.byKey[it.s.Key()] = it
+	}
+	b.refilter()
+	return b
+}
+
+func TestPromptKeepsItsTargetWhenTheCursorMoves(t *testing.T) {
+	now := time.Now()
+	a := &item{s: sessions.Session{ID: "aaaaaaaa", Path: "/a.jsonl", ModTime: now}}
+	c := &item{s: sessions.Session{ID: "cccccccc", Path: "/c.jsonl", ModTime: now.Add(-time.Hour)}}
+	b := testBrowser(a, c)
+
+	b.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
+	b.mouse(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+	b.mouse(tea.MouseMsg{X: 10, Y: listTop + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if b.cursor != 0 {
+		t.Errorf("the mouse moved the cursor while a prompt was open")
+	}
+	if b.target == nil || b.target.ID != "aaaaaaaa" {
+		t.Fatalf("target = %+v, want the session selected when d was pressed", b.target)
+	}
+	b.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	if b.target != nil || b.mode != normal {
+		t.Error("answering the prompt should clear its target")
+	}
+}
+
+func TestLateSummaryRefreshesSearchAndInbox(t *testing.T) {
+	now := time.Now()
+	it := &item{s: sessions.Session{ID: "a", Path: "/a.jsonl", Title: "old name", LastPromptAt: now.Add(-time.Hour), LastReplyAt: now}}
+	b := testBrowser(it)
+	b.inbox = true
+	b.refilter()
+	if len(b.view) != 0 {
+		t.Fatal("not waiting before its summary arrives")
+	}
+	b.event(sessionEvent{Event: "summary", Key: it.s.Key(), Summary: &summary.Summary{Title: "Fresh title", Status: "in progress"}})
+	if len(b.view) != 1 {
+		t.Error("the inbox did not pick up a session whose summary says it is unfinished")
+	}
+
+	b.inbox, b.filter = false, "fresh"
+	b.refilter()
+	if len(b.view) != 1 || len(it.hl) != 5 {
+		t.Errorf("search on the new title: view %d, highlights %v", len(b.view), it.hl)
 	}
 }

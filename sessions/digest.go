@@ -145,7 +145,7 @@ func render(turns []Turn, l limits) string {
 			continue
 		}
 		b.WriteString(labels[t.Role])
-		b.WriteString(strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n  "))
+		b.WriteString(strings.ReplaceAll(strings.TrimSpace(Printable(text)), "\n", "\n  "))
 		b.WriteByte('\n')
 	}
 	return b.String()

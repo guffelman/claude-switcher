@@ -185,8 +185,8 @@ func (e *engine) configDirs() []string {
 	for _, a := range e.accountDirs() {
 		dirs = append(dirs, a.Dir)
 	}
-	for _, st := range e.strayStores() {
-		dirs = append(dirs, filepath.Dir(st))
+	for _, st := range e.stores() {
+		dirs = append(dirs, filepath.Dir(st.Dir))
 	}
 	return dirs
 }
@@ -195,9 +195,13 @@ func (e *engine) configDirs() []string {
 // claude has open, since it keeps appending to the transcript.
 func (e *engine) checkClosed(s sessions.Session) error {
 	if !e.isLocal(s) {
+		if s.Live != nil {
+			return fmt.Errorf("session %s is open in claude on %s (pid %d, %s); close it first", s.ID[:8], s.Machine, s.Live.PID, s.Live.Status)
+		}
 		return nil
 	}
-	if l, ok := sessions.LiveSessions(e.configDirs())[s.ID]; ok {
+	dirs := append(e.configDirs(), filepath.Dir(s.Store))
+	if l, ok := sessions.LiveSessions(dirs)[s.ID]; ok {
 		return fmt.Errorf("session %s is open in claude (pid %d, %s); close it first", s.ID[:8], l.PID, l.Status)
 	}
 	return nil
@@ -369,8 +373,14 @@ func (e *engine) summarize(ctx context.Context, s sessions.Session, force bool) 
 		}
 		entry = summary.Entry{Size: s.Size, ModTime: s.ModTime, Created: time.Now()}
 	}
-	if sum.Recent, err = summary.Recent(ctx, e.model, text); err != nil {
-		return summary.Summary{}, err
+	recent, err := summary.Recent(ctx, e.model, text)
+	switch {
+	case err != nil:
+		sum.Recent = "No recent summary: " + err.Error()
+	case recent == "":
+		sum.Recent = "No recent summary: the model returned nothing."
+	default:
+		sum.Recent = recent
 	}
 	entry.Summary = sum
 	return sum, e.cache.Put(s.Machine, s.ID, entry)

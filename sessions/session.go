@@ -278,6 +278,11 @@ func (s *Session) Clean() {
 	for i := range s.Accounts {
 		s.Accounts[i] = Printable(s.Accounts[i])
 	}
+	if s.Live != nil {
+		live := *s.Live
+		live.Status, live.Name = Printable(live.Status), Printable(live.Name)
+		s.Live = &live
+	}
 }
 
 // Plausible reports whether a session listed by another machine names a
