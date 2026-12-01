@@ -59,6 +59,9 @@ func claudePath() (string, error) {
 	if p := os.Getenv("CLAUDE_SWITCHER_CLAUDE"); p != "" {
 		return p, nil
 	}
+	if p, err := exec.LookPath("claude-tmux"); err == nil {
+		return p, nil
+	}
 	p, err := exec.LookPath("claude")
 	if err != nil {
 		return "", fmt.Errorf("claude not found on PATH; install Claude Code or set CLAUDE_SWITCHER_CLAUDE")

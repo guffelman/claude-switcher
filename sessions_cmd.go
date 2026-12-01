@@ -269,6 +269,12 @@ func openCmd(ctx context.Context, e *engine, args []string) error {
 	}
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
 		if l := list[0].Live; l != nil && !*force {
+			if name, ok := tmuxSession(l.PID); ok && e.isLocal(list[0]) {
+				if *window {
+					return attachTmuxWindow(name)
+				}
+				return attachTmux(name)
+			}
 			return fmt.Errorf("session %s is already open in claude (pid %d, %s); resuming it twice interleaves two conversations in one file. Use --force to do it anyway", list[0].ID[:8], l.PID, l.Status)
 		}
 		if *window {
