@@ -23,6 +23,7 @@ type Session struct {
 	Machine      string    `json:"machine"`
 	Store        string    `json:"store"`
 	Accounts     []string  `json:"accounts,omitempty"`
+	Owner        string    `json:"owner,omitempty"`
 	Project      string    `json:"project"`
 	Path         string    `json:"path"`
 	Cwd          string    `json:"cwd"`
@@ -126,6 +127,7 @@ type line struct {
 	IsSidechain bool            `json:"isSidechain"`
 	AITitle     string          `json:"aiTitle"`
 	CustomTitle string          `json:"customTitle"`
+	AccountUUID string          `json:"accountUuid"`
 	Message     json.RawMessage `json:"message"`
 }
 
@@ -164,6 +166,8 @@ func readMeta(s *Session) error {
 			s.Title = l.AITitle
 		case "custom-title":
 			custom = l.CustomTitle
+		case "session-owner":
+			s.Owner = l.AccountUUID
 		case "user":
 			if p := prompt(l); p != "" {
 				if s.FirstPrompt == "" {

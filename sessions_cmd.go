@@ -493,6 +493,13 @@ func (e *engine) accountFor(s sessions.Session, name string) (Account, sessions.
 			return Account{}, sessions.Store{}, err
 		}
 		chosen = a
+	} else if s.Owner != "" {
+		for i := range accounts {
+			if accountUUID(accounts[i].ConfigDir(e.home), e.home) == s.Owner {
+				chosen = &accounts[i]
+				break
+			}
+		}
 	}
 	for _, st := range sessions.Discover(e.accountDirs(), nil) {
 		for _, n := range st.Accounts {

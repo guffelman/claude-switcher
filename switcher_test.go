@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/guffelman/claude-switcher/sessions"
 )
 
 func testConfig() *Config {
@@ -217,5 +219,42 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAccountForOpensAsTheSessionOwner(t *testing.T) {
+	home := t.TempDir()
+	store := filepath.Join(home, ".claude", "projects")
+	must(t, os.MkdirAll(store, 0o700))
+	login := func(dir, state, uuid string) {
+		must(t, os.MkdirAll(dir, 0o700))
+		must(t, os.WriteFile(state, []byte(`{"oauthAccount":{"accountUuid":"`+uuid+`"}}`), 0o600))
+	}
+	login(filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json"), "uuid-personal")
+	login(filepath.Join(home, ".claude-work"), filepath.Join(home, ".claude-work", ".claude.json"), "uuid-work")
+	must(t, os.Symlink(store, filepath.Join(home, ".claude-work", "projects")))
+	store, err := filepath.EvalSymlinks(store)
+	must(t, err)
+	e := &engine{cfg: &Config{Accounts: []Account{
+		{Name: "personal", Dir: filepath.Join(home, ".claude")},
+		{Name: "work"},
+	}}, home: home}
+
+	cases := []struct{ owner, account, want string }{
+		{"uuid-work", "", "work"},
+		{"uuid-personal", "", "personal"},
+		{"", "", "personal"},
+		{"uuid-gone", "", "personal"},
+		{"uuid-work", "personal", "personal"},
+	}
+	for _, c := range cases {
+		s := sessions.Session{Store: store, Owner: c.owner}
+		a, st, err := e.accountFor(s, c.account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Name != c.want || st.Dir != store {
+			t.Errorf("owner %q, account %q: got %s in %s, want %s in the shared store", c.owner, c.account, a.Name, st.Dir, c.want)
+		}
 	}
 }
