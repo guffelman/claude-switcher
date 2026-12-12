@@ -325,3 +325,26 @@ func TestCondenseIndentsContinuationLines(t *testing.T) {
 		t.Errorf("%q", text)
 	}
 }
+
+func TestFindStoresStaysOnOneFilesystem(t *testing.T) {
+	home := t.TempDir()
+	local := filepath.Join(home, "repo", ".tool", "projects")
+	mounted := filepath.Join(home, "nas", ".tool", "projects")
+	for _, d := range []string{local, mounted} {
+		os.MkdirAll(filepath.Join(d, "-y"), 0o700)
+		os.WriteFile(filepath.Join(d, "-y", fixtureID+".jsonl"), []byte("{}\n"), 0o600)
+	}
+	nas := filepath.Join(home, "nas")
+	defer func(f func(string) (uint64, bool)) { deviceOf = f }(deviceOf)
+	deviceOf = func(p string) (uint64, bool) {
+		if p == nas || strings.HasPrefix(p, nas+string(filepath.Separator)) {
+			return 2, true
+		}
+		return 1, true
+	}
+
+	got, err := FindStores(context.Background(), home)
+	if err != nil || len(got) != 1 || got[0] != local {
+		t.Errorf("FindStores = %v, want only %s", got, local)
+	}
+}

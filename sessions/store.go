@@ -59,9 +59,11 @@ var skipDirs = map[string]bool{
 }
 
 // FindStores walks root for projects dirs that hold session transcripts,
-// such as config dirs a tool keeps inside a repo.
+// such as config dirs a tool keeps inside a repo. It stays on root's
+// filesystem: network mounts under the home dir can take hours to walk.
 func FindStores(ctx context.Context, root string) ([]string, error) {
 	var found []string
+	rootDev, haveDev := deviceOf(root)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -70,6 +72,9 @@ func FindStores(ctx context.Context, root string) ([]string, error) {
 			return nil
 		}
 		if skipDirs[d.Name()] && path != root {
+			return filepath.SkipDir
+		}
+		if dev, ok := deviceOf(path); haveDev && ok && dev != rootDev {
 			return filepath.SkipDir
 		}
 		if d.Name() == "projects" && holdsSessions(path) {
