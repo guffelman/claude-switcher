@@ -303,7 +303,7 @@ func TestLiveSessions(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "sessions"), 0o700)
 	write := func(name string, pid int, id string) {
-		b := []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"status":"idle","name":"x"}`, pid, id))
+		b := []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"status":"idle","name":"x","tmux":"claude-x-1:@15.%%15"}`, pid, id))
 		os.WriteFile(filepath.Join(dir, "sessions", name), b, 0o600)
 	}
 	write("me.json", os.Getpid(), "live-id")
@@ -313,6 +313,9 @@ func TestLiveSessions(t *testing.T) {
 	got := LiveSessions([]string{dir, filepath.Join(dir, "missing")})
 	if l, ok := got["live-id"]; !ok || l.Status != "idle" || l.PID != os.Getpid() {
 		t.Errorf("running process not found: %+v", got)
+	}
+	if l := got["live-id"]; l.Tmux != "claude-x-1" {
+		t.Errorf("tmux session = %q, want the session name without window and pane", l.Tmux)
 	}
 	if _, ok := got["dead-id"]; ok {
 		t.Error("a record whose process has exited counted as live")

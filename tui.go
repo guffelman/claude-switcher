@@ -124,6 +124,7 @@ type browser struct {
 	hover    int
 	inbox    bool
 	sortBy   int
+	tmuxTop  bool
 	pending  func() (tea.Model, tea.Cmd)
 	target   *sessions.Session
 	preview  viewport.Model
@@ -145,7 +146,7 @@ func browse(e *engine) error {
 
 	b := &browser{
 		e: e, ctx: ctx, byKey: map[string]*item{}, marked: map[string]bool{},
-		accounts: e.accounts(), account: -1, input: textinput.New(), hover: -1,
+		accounts: e.accounts(), account: -1, input: textinput.New(), hover: -1, tmuxTop: true,
 	}
 	if modelErr != nil {
 		b.status = "summaries off: " + modelErr.Error()
@@ -356,6 +357,11 @@ func (b *browser) finish(msg doneMsg) {
 var sortModes = []string{"recent", "project", "machine", "size"}
 
 func (b *browser) order(x, y *item) int {
+	if b.tmuxTop {
+		if c := cmp.Compare(inTmux(y), inTmux(x)); c != 0 {
+			return c
+		}
+	}
 	recent := y.s.ModTime.Compare(x.s.ModTime)
 	switch sortModes[b.sortBy] {
 	case "project":
@@ -372,6 +378,13 @@ func (b *browser) order(x, y *item) int {
 		}
 	}
 	return recent
+}
+
+func inTmux(it *item) int {
+	if it.s.Live != nil && it.s.Live.Tmux != "" {
+		return 1
+	}
+	return 0
 }
 
 // waiting reports a session that is waiting on the user: open in claude
@@ -496,6 +509,9 @@ func (b *browser) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "i":
 		b.inbox = !b.inbox
+		b.refilter()
+	case "o":
+		b.tmuxTop = !b.tmuxTop
 		b.refilter()
 	case "s":
 		b.sortBy = (b.sortBy + 1) % len(sortModes)
@@ -759,6 +775,9 @@ func (b *browser) header() string {
 	if b.inbox {
 		extra = " · inbox"
 	}
+	if b.tmuxTop {
+		extra += " · tmux first"
+	}
 	left += "  " + working.Render(fmt.Sprintf("%d waiting on you", waits)) + dim.Render(fmt.Sprintf(" · %d open%s", open, extra))
 	info := dim.Render(fmt.Sprintf("  ·  %s · %d summarized, %d to go · %s · open as %s · sort %s", state, done, pending, model, acct, sortModes[b.sortBy]))
 	return truncateWidth(left+info, b.width)
@@ -995,7 +1014,7 @@ func (b *browser) footer() string {
 	if b.status != "" {
 		return truncateWidth(b.status, b.width)
 	}
-	return dim.Render(truncateWidth("enter open · w window · t transcript · / search · i inbox · s sort · a account · space mark · M merge · m move · d trash · r redo · h automated · q quit", b.width))
+	return dim.Render(truncateWidth("enter open · w window · t transcript · / search · i inbox · s sort · o tmux first · a account · space mark · M merge · m move · d trash · r redo · h automated · q quit", b.width))
 }
 
 func wrap(s string, width int) []string {

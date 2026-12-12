@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Live describes a running Claude Code process that has a session open.
@@ -11,6 +12,7 @@ type Live struct {
 	PID    int    `json:"pid"`
 	Status string `json:"status"`
 	Name   string `json:"name,omitempty"`
+	Tmux   string `json:"tmux,omitempty"`
 }
 
 // LiveSessions reads the process records Claude Code keeps in each config
@@ -31,6 +33,7 @@ func LiveSessions(configDirs []string) map[string]Live {
 			}
 			if processAlive(rec.PID) {
 				rec.Status, rec.Name = Printable(rec.Status), Printable(rec.Name)
+				rec.Tmux, _, _ = strings.Cut(Printable(rec.Tmux), ":")
 				out[rec.SessionID] = rec.Live
 			}
 		}
