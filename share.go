@@ -61,6 +61,22 @@ func shareItem(src, dst string, log io.Writer) error {
 	return linkFile(src, dst, log)
 }
 
+// accountUUID is the logged-in account's id, which Claude Code records as a
+// session's owner and checks on resume.
+func accountUUID(dir, home string) string {
+	b, err := os.ReadFile(stateFile(dir, home))
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		OAuthAccount struct {
+			AccountUUID string `json:"accountUuid"`
+		} `json:"oauthAccount"`
+	}
+	json.Unmarshal(b, &st)
+	return st.OAuthAccount.AccountUUID
+}
+
 func stateFile(dir, home string) string {
 	if samePath(dir, standardDir(home)) {
 		return filepath.Join(home, ".claude.json")

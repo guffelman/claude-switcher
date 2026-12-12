@@ -35,7 +35,7 @@ type sessionEvent struct {
 }
 
 const (
-	indexFile    = "index-4.json"
+	indexFile    = "index-5.json"
 	digestBudget = 200000
 	strayMaxAge  = 24 * time.Hour
 	pressureWait = 30 * time.Second

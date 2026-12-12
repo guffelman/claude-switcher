@@ -54,6 +54,9 @@ func TestScanStore(t *testing.T) {
 	if !s.LastPromptAt.Equal(time.Date(2026, 11, 20, 10, 6, 0, 0, time.UTC)) || !s.LastReplyAt.Equal(time.Date(2026, 11, 20, 10, 5, 0, 0, time.UTC)) {
 		t.Errorf("last prompt %v, last reply %v", s.LastPromptAt, s.LastReplyAt)
 	}
+	if s.Owner != "aaaaaaaa-0000-4000-8000-000000000001" {
+		t.Errorf("owner = %q, want the session-owner account", s.Owner)
+	}
 	if s.Size == 0 || s.Project != "-Users-me-proj" {
 		t.Errorf("size=%d project=%q", s.Size, s.Project)
 	}
@@ -300,7 +303,7 @@ func TestLiveSessions(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "sessions"), 0o700)
 	write := func(name string, pid int, id string) {
-		b := []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"status":"idle","name":"x"}`, pid, id))
+		b := []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"status":"idle","name":"x","tmux":"claude-x-1:@15.%%15"}`, pid, id))
 		os.WriteFile(filepath.Join(dir, "sessions", name), b, 0o600)
 	}
 	write("me.json", os.Getpid(), "live-id")
@@ -311,6 +314,9 @@ func TestLiveSessions(t *testing.T) {
 	if l, ok := got["live-id"]; !ok || l.Status != "idle" || l.PID != os.Getpid() {
 		t.Errorf("running process not found: %+v", got)
 	}
+	if l := got["live-id"]; l.Tmux != "claude-x-1" {
+		t.Errorf("tmux session = %q, want the session name without window and pane", l.Tmux)
+	}
 	if _, ok := got["dead-id"]; ok {
 		t.Error("a record whose process has exited counted as live")
 	}
@@ -320,5 +326,28 @@ func TestCondenseIndentsContinuationLines(t *testing.T) {
 	text := Condense([]Turn{{Role: "assistant", Text: "first\nsecond\n[not a tool]"}}, 1000)
 	if text != "Claude: first\n  second\n  [not a tool]\n" {
 		t.Errorf("%q", text)
+	}
+}
+
+func TestFindStoresStaysOnOneFilesystem(t *testing.T) {
+	home := t.TempDir()
+	local := filepath.Join(home, "repo", ".tool", "projects")
+	mounted := filepath.Join(home, "nas", ".tool", "projects")
+	for _, d := range []string{local, mounted} {
+		os.MkdirAll(filepath.Join(d, "-y"), 0o700)
+		os.WriteFile(filepath.Join(d, "-y", fixtureID+".jsonl"), []byte("{}\n"), 0o600)
+	}
+	nas := filepath.Join(home, "nas")
+	defer func(f func(string) (uint64, bool)) { deviceOf = f }(deviceOf)
+	deviceOf = func(p string) (uint64, bool) {
+		if p == nas || strings.HasPrefix(p, nas+string(filepath.Separator)) {
+			return 2, true
+		}
+		return 1, true
+	}
+
+	got, err := FindStores(context.Background(), home)
+	if err != nil || len(got) != 1 || got[0] != local {
+		t.Errorf("FindStores = %v, want only %s", got, local)
 	}
 }

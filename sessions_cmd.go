@@ -269,6 +269,12 @@ func openCmd(ctx context.Context, e *engine, args []string) error {
 	}
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
 		if l := list[0].Live; l != nil && !*force {
+			if name, ok := tmuxSession(l.PID); ok && e.isLocal(list[0]) {
+				if *window {
+					return attachTmuxWindow(name)
+				}
+				return attachTmux(name)
+			}
 			return fmt.Errorf("session %s is already open in claude (pid %d, %s); resuming it twice interleaves two conversations in one file. Use --force to do it anyway", list[0].ID[:8], l.PID, l.Status)
 		}
 		if *window {
@@ -487,6 +493,13 @@ func (e *engine) accountFor(s sessions.Session, name string) (Account, sessions.
 			return Account{}, sessions.Store{}, err
 		}
 		chosen = a
+	} else if s.Owner != "" {
+		for i := range accounts {
+			if accountUUID(accounts[i].ConfigDir(e.home), e.home) == s.Owner {
+				chosen = &accounts[i]
+				break
+			}
+		}
 	}
 	for _, st := range sessions.Discover(e.accountDirs(), nil) {
 		for _, n := range st.Accounts {

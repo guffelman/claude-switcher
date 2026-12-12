@@ -18,7 +18,7 @@ var scriptFlags = []string{"-p", "--print", "-v", "--version", "-h", "--help"}
 // "run claude with the environment as it is", when there is nobody to ask or
 // the arguments are a one-shot command that should not stop for a prompt.
 func choose(cfg *Config, args []string, interactive bool, in io.Reader, out io.Writer) (*Account, error) {
-	if !interactive || len(cfg.Accounts) == 0 || scripted(args) {
+	if !interactive || len(cfg.Accounts) == 0 || scripted(args) || os.Getenv(configVar) != "" {
 		return nil, nil
 	}
 	for i, a := range cfg.Accounts {
@@ -57,6 +57,9 @@ func envFor(a Account, environ []string, home string) []string {
 
 func claudePath() (string, error) {
 	if p := os.Getenv("CLAUDE_SWITCHER_CLAUDE"); p != "" {
+		return p, nil
+	}
+	if p, err := exec.LookPath("claude-tmux"); err == nil {
 		return p, nil
 	}
 	p, err := exec.LookPath("claude")

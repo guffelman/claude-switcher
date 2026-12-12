@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -199,5 +200,40 @@ func TestLateSummaryRefreshesSearchAndInbox(t *testing.T) {
 	b.refilter()
 	if len(b.view) != 1 || len(it.hl) != 5 {
 		t.Errorf("search on the new title: view %d, highlights %v", len(b.view), it.hl)
+	}
+}
+
+func TestTmuxFirstPinsSessionsOpenInTmux(t *testing.T) {
+	now := time.Now()
+	b := &browser{e: &engine{}, width: 120, height: 40, hover: -1, byKey: map[string]*item{}, marked: map[string]bool{}}
+	b.items = []*item{
+		{s: sessions.Session{ID: "1", Cwd: "/b", ModTime: now}},
+		{s: sessions.Session{ID: "2", Cwd: "/a", ModTime: now.Add(-time.Hour), Live: &sessions.Live{Status: "idle"}}},
+		{s: sessions.Session{ID: "3", Cwd: "/c", ModTime: now.Add(-2 * time.Hour), Live: &sessions.Live{Status: "busy", Tmux: "claude-c-1"}}},
+		{s: sessions.Session{ID: "4", Cwd: "/a", ModTime: now.Add(-3 * time.Hour), Live: &sessions.Live{Status: "idle", Tmux: "claude-a-2"}}},
+	}
+	ids := func() string {
+		var out string
+		for _, it := range b.view {
+			out += it.s.ID
+		}
+		return out
+	}
+	b.refilter()
+	if got := ids(); got != "1234" {
+		t.Errorf("off = %s, want plain recent order", got)
+	}
+	b.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	if got := ids(); got != "3412" {
+		t.Errorf("tmux first = %s, want tmux sessions by recency, then the rest", got)
+	}
+	b.sortBy = slices.Index(sortModes, "project")
+	b.refilter()
+	if got := ids(); got != "4321" {
+		t.Errorf("tmux first by project = %s", got)
+	}
+	b.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	if got := ids(); got != "2413" {
+		t.Errorf("toggled off by project = %s", got)
 	}
 }
