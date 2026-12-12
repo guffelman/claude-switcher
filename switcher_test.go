@@ -118,6 +118,8 @@ func TestEnvFor(t *testing.T) {
 func TestChoose(t *testing.T) {
 	cfg := testConfig()
 	var out bytes.Buffer
+	t.Setenv(configVar, "")
+	os.Unsetenv(configVar)
 
 	a, err := choose(cfg, nil, true, strings.NewReader("home\n"), &out)
 	if err != nil || a == nil || a.Name != "personal" {
@@ -140,6 +142,12 @@ func TestChoose(t *testing.T) {
 	}
 	if _, err = choose(cfg, nil, true, strings.NewReader("zzz\n"), &out); err == nil {
 		t.Error("unknown choice should fail")
+	}
+	t.Setenv(configVar, "/somewhere/.claude-work")
+	out.Reset()
+	a, err = choose(cfg, nil, true, strings.NewReader("home\n"), &out)
+	if a != nil || err != nil || out.Len() != 0 {
+		t.Errorf("an account already set in the environment should skip the menu, got %v %v %q", a, err, out.String())
 	}
 }
 
@@ -208,6 +216,9 @@ func TestInitScripts(t *testing.T) {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s init missing %q:\n%s", sh, want, s)
 			}
+		}
+		if strings.Contains(s, "CLAUDE_CONFIG_DIR") {
+			t.Errorf("%s init bypasses claude-switcher when an account is set:\n%s", sh, s)
 		}
 	}
 	if _, err := initScript("tcsh", cfg, "x"); err == nil {

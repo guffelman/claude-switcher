@@ -19,21 +19,19 @@ var shells = map[string]shellSyntax{
 		quote: func(s string) string {
 			return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
 		},
-		wrapper: "function claude\n    if test -z \"$CLAUDE_CONFIG_DIR\"\n        %s pick $argv\n    else\n        command claude $argv\n    end\nend\n",
+		wrapper: "function claude\n    %s pick $argv\nend\n",
 		command: "function %s\n    %s run %s $argv\nend\n",
 	},
 	"powershell": {
-		quote: func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" },
-		wrapper: "function claude {\n    if (-not $env:CLAUDE_CONFIG_DIR) { & %s pick @args }\n" +
-			"    else { & (Get-Command claude -CommandType Application | Select-Object -First 1) @args }\n}\n",
+		quote:   func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" },
+		wrapper: "function claude { & %s pick @args }\n",
 		command: "function %s { & %s run %s @args }\n",
 	},
 }
 
 var posix = shellSyntax{
-	quote: func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" },
-	wrapper: "claude() {\n    if [ -z \"${CLAUDE_CONFIG_DIR:-}\" ]; then\n        %s pick \"$@\"\n" +
-		"    else\n        command claude \"$@\"\n    fi\n}\n",
+	quote:   func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" },
+	wrapper: "claude() { %s pick \"$@\"; }\n",
 	command: "%s() { %s run %s \"$@\"; }\n",
 }
 
