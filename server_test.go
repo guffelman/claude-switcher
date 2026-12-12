@@ -25,7 +25,7 @@ func modelServer(t *testing.T, path string, up *atomic.Bool) *httptest.Server {
 func TestEnsureServer(t *testing.T) {
 	var up atomic.Bool
 	srv := modelServer(t, "/v1/models", &up)
-	b := Backend{Name: "omlx", API: "anthropic", BaseURL: srv.URL, Start: []string{"omlx-cli", "start"}}
+	b := Provider{Name: "omlx", API: "anthropic", BaseURL: srv.URL, Start: []string{"omlx-cli", "start"}}
 	getenv := func(string) string { return "" }
 	var log bytes.Buffer
 
@@ -50,7 +50,7 @@ func TestEnsureServer(t *testing.T) {
 	if err := ensureServer(b, "tiel", getenv, &log, start, 200*time.Millisecond); err == nil || !strings.Contains(err.Error(), "not answering") {
 		t.Errorf("down server without a start command: %v", err)
 	}
-	if err := ensureServer(Backend{Name: "claude"}, "", getenv, &log, start, time.Second); err != nil {
+	if err := ensureServer(Provider{Name: "claude"}, "", getenv, &log, start, time.Second); err != nil {
 		t.Errorf("a backend without a server needs no check: %v", err)
 	}
 }
@@ -59,7 +59,7 @@ func TestListModelsOpenAIPath(t *testing.T) {
 	var up atomic.Bool
 	up.Store(true)
 	srv := modelServer(t, "/v1/models", &up)
-	got, err := listModels(Backend{API: "openai", BaseURL: srv.URL + "/v1"}, func(string) string { return "" })
+	got, err := listModels(Provider{API: "openai", BaseURL: srv.URL + "/v1"}, func(string) string { return "" })
 	if err != nil || strings.Join(got, ",") != "tiel,qwen" {
 		t.Errorf("openai base URLs already end in /v1: %v %v", got, err)
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,9 +57,9 @@ func TestPlanClaudeAccount(t *testing.T) {
 
 func TestPlanLocalAnthropicBackend(t *testing.T) {
 	cfg := testConfig()
-	cfg.Backends = []Backend{{Name: "omlx", Command: "claude", API: "anthropic", BaseURL: "http://127.0.0.1:8000",
+	cfg.Providers = []Provider{{Name: "omlx", Command: "claude", API: "anthropic", BaseURL: "http://127.0.0.1:8000",
 		Model: "tiel", Context: 131072, Args: []string{"--dangerously-skip-permissions"}}}
-	cfg.Aliases = append(cfg.Aliases, Alias{Name: "local", Account: "work", Backend: "omlx"})
+	cfg.Accounts = append(cfg.Accounts, Account{Name: "local", Provider: "omlx"})
 	p, err := cfg.Profile("local")
 	must(t, err)
 	pl, err := planLaunch(p, []string{"hi"}, testHost("ANTHROPIC_API_KEY=sk-real"))
@@ -91,10 +90,10 @@ func TestPlanLocalAnthropicBackend(t *testing.T) {
 
 func TestPlanOpenclaude(t *testing.T) {
 	cfg := testConfig()
-	cfg.Backends = []Backend{{Name: "lmstudio", Command: "openclaude", API: "openai", BaseURL: "http://localhost:1234/v1", APIKeyEnv: "LM_KEY", Env: map[string]string{"X": "1"}}}
-	cfg.Aliases = append(cfg.Aliases,
-		Alias{Name: "oc", Backend: "openclaude"},
-		Alias{Name: "lm", Account: "work", Backend: "lmstudio", Model: "qwen"})
+	cfg.Providers = []Provider{{Name: "lmstudio", Command: "openclaude", API: "openai", BaseURL: "http://localhost:1234/v1", APIKeyEnv: "LM_KEY", Env: map[string]string{"X": "1"}}}
+	cfg.Accounts = append(cfg.Accounts,
+		Account{Name: "oc", Provider: "openclaude"},
+		Account{Name: "lm", Provider: "lmstudio", Model: "qwen"})
 
 	p, _ := cfg.Profile("oc")
 	pl, err := planLaunch(p, nil, testHost("CLAUDE_CONFIG_DIR=/x"))
@@ -120,7 +119,7 @@ func TestPlanOpenclaude(t *testing.T) {
 
 func TestPlanMissingCommand(t *testing.T) {
 	cfg := testConfig()
-	cfg.Aliases = append(cfg.Aliases, Alias{Name: "oc", Backend: "openclaude"})
+	cfg.Accounts = append(cfg.Accounts, Account{Name: "oc", Provider: "openclaude"})
 	p, _ := cfg.Profile("oc")
 	h := testHost()
 	h.look = fakeLook("claude")
@@ -171,7 +170,7 @@ func TestPlanMux(t *testing.T) {
 
 func TestPlanClaudeModelFlag(t *testing.T) {
 	cfg := testConfig()
-	cfg.Aliases = append(cfg.Aliases, Alias{Name: "wopus", Account: "work", Model: "opus"})
+	cfg.Aliases = append(cfg.Aliases, Alias{Name: "wopus", Profile: "work", Model: "opus"})
 	p, _ := cfg.Profile("wopus")
 	pl, err := planLaunch(p, []string{"hi"}, testHost())
 	must(t, err)
@@ -185,8 +184,8 @@ func TestPlanClaudeModelFlag(t *testing.T) {
 
 func TestPlanOpenAIKeepsRealKeysFromLocalServers(t *testing.T) {
 	cfg := testConfig()
-	cfg.Backends = []Backend{{Name: "lm", Command: "openclaude", API: "openai", BaseURL: "http://localhost:1234/v1"}}
-	cfg.Aliases = append(cfg.Aliases, Alias{Name: "lmx", Backend: "lm", Model: "q"})
+	cfg.Providers = []Provider{{Name: "lm", Command: "openclaude", API: "openai", BaseURL: "http://localhost:1234/v1"}}
+	cfg.Accounts = append(cfg.Accounts, Account{Name: "lmx", Provider: "lm", Model: "q"})
 	p, _ := cfg.Profile("lmx")
 	pl, err := planLaunch(p, nil, testHost("OPENAI_API_KEY=sk-real", "ANTHROPIC_API_KEY=sk-ant-real"))
 	must(t, err)
@@ -232,26 +231,37 @@ func TestPaneEnv(t *testing.T) {
 }
 
 func TestSafeModeKeepsPermissionPrompts(t *testing.T) {
-	cfg := testConfig()
-	cfg.Backends = []Backend{{Name: "omlx", Command: "claude", API: "anthropic", BaseURL: "http://x", Model: "m", SkipPermissions: true}}
-	cfg.Aliases = append(cfg.Aliases,
-		Alias{Name: "local", Account: "work", Backend: "omlx"},
-		Alias{Name: "localsafe", Account: "work", Backend: "omlx", Safe: true})
-	for name, want := range map[string]bool{"local": true, "localsafe": false} {
-		p, err := cfg.Profile(name)
+	cfg := localConfig()
+	for _, safe := range []bool{false, true} {
+		p, err := cfg.Profile("local")
 		must(t, err)
-		pl, err := planLaunch(p, []string{"hi"}, testHost())
+		args := []string{"hi"}
+		if safe {
+			args = []string{"--safe", "hi"}
+		}
+		o, rest := takeLaunchFlags(args)
+		p, err = o.apply(p)
 		must(t, err)
-		if got := slices.Contains(pl.Args, "--dangerously-skip-permissions"); got != want {
-			t.Errorf("%s: skip permissions = %v, want %v (%q)", name, got, want, pl.Args)
+		pl, err := planLaunch(p, rest, testHost())
+		must(t, err)
+		if got := slices.Contains(pl.Args, "--dangerously-skip-permissions"); got == safe {
+			t.Errorf("safe=%v: args %q", safe, pl.Args)
+		}
+		if slices.Contains(pl.Args, "--safe") {
+			t.Errorf("--safe must not reach Claude: %q", pl.Args)
 		}
 	}
-	p, _ := cfg.Profile("local")
-	o, rest, err := parseOverrides([]string{"--safe", "local", "x"}, &bytes.Buffer{})
+}
+
+func TestModelFlagReachesTheProvider(t *testing.T) {
+	cfg := localConfig()
+	p, _ := cfg.Profile("tl")
+	o, rest := takeLaunchFlags([]string{"--model", "gemma", "hi"})
+	p, err := o.apply(p)
 	must(t, err)
-	p, err = o.apply(cfg, p)
+	pl, err := planLaunch(p, rest, testHost())
 	must(t, err)
-	if !p.Safe || !slices.Equal(rest, []string{"local", "x"}) {
-		t.Errorf("run --safe: %+v %v", p, rest)
+	if envMap(pl.Env)["ANTHROPIC_MODEL"] != "gemma" || slices.Contains(pl.Args, "gemma") {
+		t.Errorf("a local provider takes the model in its env, not as a flag: %q", pl.Args)
 	}
 }

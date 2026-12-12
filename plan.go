@@ -70,7 +70,7 @@ var muxSkip = []string{"TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "
 var insideVar = map[string]string{"tmux": "TMUX", "zellij": "ZELLIJ", "screen": "STY"}
 
 func planLaunch(p Profile, args []string, h host) (plan, error) {
-	b := p.Backend
+	b := p.Provider
 	command := cmp.Or(b.Command, "claude")
 	path, err := commandPath(command, h)
 	if err != nil {
@@ -108,7 +108,7 @@ func commandPath(command string, h host) (string, error) {
 }
 
 func profileEnv(p Profile, h host) []string {
-	b := p.Backend
+	b := p.Provider
 	set := map[string]string{}
 	var unset []string
 

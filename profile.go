@@ -7,21 +7,17 @@ import (
 	"strings"
 )
 
-// Alias is a named launch profile: an account plus an optional backend, model and multiplexer.
+// Alias is another name for a profile, optionally with its own default model.
 type Alias struct {
 	Name    string `json:"name"`
-	Account string `json:"account,omitempty"`
-	Backend string `json:"backend,omitempty"`
+	Profile string `json:"profile"`
 	Model   string `json:"model,omitempty"`
-	Mux     string `json:"mux,omitempty"`
-	// Safe keeps Claude's permission prompts on a backend that skips them.
-	Safe bool `json:"safe,omitempty"`
 }
 
-// Backend is the program a profile runs and the model server it talks to.
+// Provider is the program a profile runs and the model server it talks to.
 // API says how BaseURL and the model reach the program: "anthropic" sets the
 // ANTHROPIC_* variables Claude Code reads, "openai" the OPENAI_* ones openclaude reads.
-type Backend struct {
+type Provider struct {
 	Name      string   `json:"name"`
 	Command   string   `json:"command,omitempty"`
 	API       string   `json:"api,omitempty"`
@@ -32,26 +28,27 @@ type Backend struct {
 	Start     []string `json:"start,omitempty"`
 	ConfigVar string   `json:"configVar,omitempty"`
 	Args      []string `json:"args,omitempty"`
-	// SkipPermissions runs Claude Code without permission prompts unless the profile is safe.
+	// SkipPermissions runs Claude Code without permission prompts unless the launch is safe.
 	SkipPermissions bool              `json:"skipPermissions,omitempty"`
 	Env             map[string]string `json:"env,omitempty"`
 }
 
 // Profile is what a launch resolves to.
 type Profile struct {
-	Name    string
-	Account *Account
-	Backend Backend
-	Model   string
-	Mux     string
-	Safe    bool
+	Name     string
+	Account  *Account
+	Provider Provider
+	Model    string
+	Mux      string
+	// Safe keeps Claude's permission prompts on a backend that skips them, for this launch.
+	Safe bool
 	// MuxSet marks a multiplexer chosen for this launch, which outranks CLAUDE_SWITCHER_MUX.
 	MuxSet bool
 }
 
-const defaultBackend = "claude"
+const defaultProvider = "claude"
 
-var builtinBackends = []Backend{
+var builtinProviders = []Provider{
 	{Name: "claude", Command: "claude"},
 	{Name: "omlx", Command: "claude", API: "anthropic", BaseURL: "http://127.0.0.1:8000",
 		Start: []string{"/Applications/oMLX.app/Contents/MacOS/omlx-cli", "start"}},
@@ -62,32 +59,32 @@ var muxes = []string{"tmux", "zellij", "screen", "none"}
 
 var apis = []string{"", "anthropic", "openai"}
 
-// Backend finds a backend by name; one in the config replaces a built-in of the same name.
-func (c *Config) Backend(name string) (Backend, bool) {
+// Provider finds a backend by name; one in the config replaces a built-in of the same name.
+func (c *Config) Provider(name string) (Provider, bool) {
 	if name == "" {
-		name = defaultBackend
+		name = defaultProvider
 	}
-	for _, b := range c.Backends {
+	for _, b := range c.Providers {
 		if b.Name == name {
 			return b, true
 		}
 	}
-	for _, b := range builtinBackends {
+	for _, b := range builtinProviders {
 		if b.Name == name {
 			return b, true
 		}
 	}
-	return Backend{}, false
+	return Provider{}, false
 }
 
-func (c *Config) AllBackends() []Backend {
-	all := make([]Backend, 0, len(builtinBackends)+len(c.Backends))
-	for _, b := range builtinBackends {
-		b, _ = c.Backend(b.Name)
+func (c *Config) AllProviders() []Provider {
+	all := make([]Provider, 0, len(builtinProviders)+len(c.Providers))
+	for _, b := range builtinProviders {
+		b, _ = c.Provider(b.Name)
 		all = append(all, b)
 	}
-	for _, b := range c.Backends {
-		if !slices.ContainsFunc(builtinBackends, func(x Backend) bool { return x.Name == b.Name }) {
+	for _, b := range c.Providers {
+		if !slices.ContainsFunc(builtinProviders, func(x Provider) bool { return x.Name == b.Name }) {
 			all = append(all, b)
 		}
 	}
@@ -114,28 +111,22 @@ func (c *Config) alias(name string) *Alias {
 	return &c.Aliases[i]
 }
 
-// Profile resolves a menu number, account name or alias into what to launch.
+// Profile resolves a menu number, profile name or alias into what to launch.
+// The model is the alias's, else the profile's, else the provider's.
 func (c *Config) Profile(choice string) (Profile, error) {
 	choice = strings.ToLower(strings.TrimSpace(choice))
-	al := c.alias(choice)
-	if al == nil {
-		a, err := c.Resolve(choice)
-		if err != nil {
-			return Profile{}, fmt.Errorf("no account or alias %q%s", choice, c.suggest(choice))
-		}
-		al = &Alias{Name: a.Name, Account: a.Name}
+	a, err := c.Resolve(choice)
+	if err != nil {
+		return Profile{}, fmt.Errorf("no profile or alias %q%s", choice, c.suggest(choice))
 	}
-	p := Profile{Name: al.Name, Model: al.Model, Mux: cmp.Or(al.Mux, c.Mux, "none"), Safe: al.Safe}
-	if al.Account != "" {
-		p.Account = c.account(al.Account)
-	}
-	b, ok := c.Backend(al.Backend)
+	b, ok := c.Provider(a.Provider)
 	if !ok {
-		return Profile{}, fmt.Errorf("%s: no backend %q", al.Name, al.Backend)
+		return Profile{}, fmt.Errorf("%s: no provider %q", a.Name, a.Provider)
 	}
-	p.Backend = b
-	if p.Model == "" {
-		p.Model = b.Model
+	p := Profile{Name: a.Name, Account: a, Provider: b, Model: cmp.Or(a.Model, b.Model), Mux: cmp.Or(a.Mux, c.Mux, "none")}
+	if al := c.alias(choice); al != nil {
+		p.Name = al.Name
+		p.Model = cmp.Or(al.Model, p.Model)
 	}
 	return p, nil
 }
@@ -145,27 +136,26 @@ func (c *Config) checkProfiles() error {
 		return fmt.Errorf("mux %q: use one of %s", c.Mux, strings.Join(muxes, ", "))
 	}
 	seen := map[string]bool{}
-	for _, b := range c.Backends {
+	for _, b := range c.Providers {
 		if !validName.MatchString(b.Name) || seen[b.Name] {
-			return fmt.Errorf("backend %q: names must be unique and use lowercase letters, digits and _", b.Name)
+			return fmt.Errorf("provider %q: names must be unique and use lowercase letters, digits and _", b.Name)
 		}
 		seen[b.Name] = true
 		if !slices.Contains(apis, b.API) {
-			return fmt.Errorf("backend %s: api %q must be anthropic or openai", b.Name, b.API)
+			return fmt.Errorf("provider %s: api %q must be anthropic or openai", b.Name, b.API)
+		}
+	}
+	for _, a := range c.Accounts {
+		if _, ok := c.Provider(a.Provider); !ok {
+			return fmt.Errorf("profile %s: no provider %q", a.Name, a.Provider)
+		}
+		if a.Mux != "" && !slices.Contains(muxes, a.Mux) {
+			return fmt.Errorf("profile %s: mux %q: use one of %s", a.Name, a.Mux, strings.Join(muxes, ", "))
 		}
 	}
 	for _, a := range c.Aliases {
-		if a.Account == "" && a.Backend == "" {
-			return fmt.Errorf("alias %s: needs an account or a backend", a.Name)
-		}
-		if a.Account != "" && c.account(a.Account) == nil {
-			return fmt.Errorf("alias %s: no account %q", a.Name, a.Account)
-		}
-		if _, ok := c.Backend(a.Backend); !ok {
-			return fmt.Errorf("alias %s: no backend %q", a.Name, a.Backend)
-		}
-		if a.Mux != "" && !slices.Contains(muxes, a.Mux) {
-			return fmt.Errorf("alias %s: mux %q: use one of %s", a.Name, a.Mux, strings.Join(muxes, ", "))
+		if c.account(a.Profile) == nil {
+			return fmt.Errorf("alias %s: no profile %q", a.Name, a.Profile)
 		}
 	}
 	return nil
@@ -176,7 +166,7 @@ func (c *Config) AddAlias(a Alias) error {
 		return fmt.Errorf("alias %q already exists (%s); change it with: alias edit %s", a.Name, describe(*old), a.Name)
 	}
 	if c.account(a.Name) != nil {
-		return fmt.Errorf("%q is an account name; pick another alias", a.Name)
+		return fmt.Errorf("%q is a profile name; pick another alias", a.Name)
 	}
 	c.Aliases = append(c.Aliases, a)
 	if err := c.check(); err != nil {
@@ -215,7 +205,7 @@ func (c *Config) existingAlias(name string) (*Alias, error) {
 		return a, nil
 	}
 	if c.account(name) != nil {
-		return nil, fmt.Errorf("%q is an account, not an alias; accounts are managed with add and remove", name)
+		return nil, fmt.Errorf("%q is a profile, not an alias; profiles are managed with add, edit and remove", name)
 	}
 	return nil, fmt.Errorf("no alias %q%s", name, c.suggest(name))
 }
@@ -239,23 +229,10 @@ func (c *Config) suggest(name string) string {
 }
 
 func describe(a Alias) string {
-	parts := []string{}
-	if a.Account != "" {
-		parts = append(parts, "account "+a.Account)
+	if a.Model == "" {
+		return "profile " + a.Profile
 	}
-	if a.Backend != "" {
-		parts = append(parts, "backend "+a.Backend)
-	}
-	if a.Model != "" {
-		parts = append(parts, "model "+a.Model)
-	}
-	if a.Mux != "" {
-		parts = append(parts, "mux "+a.Mux)
-	}
-	if a.Safe {
-		parts = append(parts, "safe")
-	}
-	return strings.Join(parts, ", ")
+	return "profile " + a.Profile + ", model " + a.Model
 }
 
 func editDistance(a, b string) int {

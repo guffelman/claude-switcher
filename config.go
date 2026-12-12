@@ -14,21 +14,25 @@ import (
 	"strings"
 )
 
+// Account is a profile: a Claude config dir with its provider, default model and multiplexer.
 type Account struct {
-	Name  string `json:"name"`
-	Label string `json:"label,omitempty"`
-	Dir   string `json:"dir,omitempty"`
+	Name     string `json:"name"`
+	Label    string `json:"label,omitempty"`
+	Dir      string `json:"dir,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Mux      string `json:"mux,omitempty"`
 	// Aliases is the old per-account form, read only; LoadConfig moves it to Config.Aliases.
 	Aliases []string `json:"aliases,omitempty"`
 }
 
 type Config struct {
-	Accounts []Account     `json:"accounts"`
-	Aliases  []Alias       `json:"aliases,omitempty"`
-	Backends []Backend     `json:"backends,omitempty"`
-	Mux      string        `json:"mux,omitempty"`
-	ShimDir  string        `json:"shimDir,omitempty"`
-	Sessions SessionConfig `json:"sessions,omitzero"`
+	Accounts  []Account     `json:"accounts"`
+	Aliases   []Alias       `json:"aliases,omitempty"`
+	Providers []Provider    `json:"providers,omitempty"`
+	Mux       string        `json:"mux,omitempty"`
+	ShimDir   string        `json:"shimDir,omitempty"`
+	Sessions  SessionConfig `json:"sessions,omitzero"`
 }
 
 // SessionConfig is read by the sessions command.
@@ -94,7 +98,7 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	for i, a := range cfg.Accounts {
 		for _, n := range a.Aliases {
-			cfg.Aliases = append(cfg.Aliases, Alias{Name: n, Account: a.Name})
+			cfg.Aliases = append(cfg.Aliases, Alias{Name: n, Profile: a.Name})
 		}
 		cfg.Accounts[i].Aliases = nil
 	}
@@ -115,19 +119,19 @@ func (c *Config) Save(path string) error {
 	return os.WriteFile(path, append(b, '\n'), 0o600)
 }
 
-// Resolve accepts a 1-based menu number, an account name or an alias that names an account.
+// Resolve accepts a 1-based menu number, a profile name or an alias.
 func (c *Config) Resolve(choice string) (*Account, error) {
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if n, err := strconv.Atoi(choice); err == nil && n >= 1 && n <= len(c.Accounts) {
 		return &c.Accounts[n-1], nil
 	}
-	if al := c.alias(choice); al != nil && al.Account != "" {
-		choice = al.Account
+	if al := c.alias(choice); al != nil {
+		choice = al.Profile
 	}
 	if a := c.account(choice); a != nil {
 		return a, nil
 	}
-	return nil, fmt.Errorf("no account %q", choice)
+	return nil, fmt.Errorf("no profile %q", choice)
 }
 
 func (c *Config) account(name string) *Account {
@@ -174,7 +178,7 @@ func (c *Config) Remove(choice string) error {
 	name := a.Name
 	i := slices.IndexFunc(c.Accounts, func(x Account) bool { return x.Name == name })
 	c.Accounts = slices.Delete(c.Accounts, i, i+1)
-	c.Aliases = slices.DeleteFunc(c.Aliases, func(x Alias) bool { return x.Account == name })
+	c.Aliases = slices.DeleteFunc(c.Aliases, func(x Alias) bool { return x.Profile == name })
 	return nil
 }
 

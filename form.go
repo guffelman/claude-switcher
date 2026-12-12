@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,72 +11,85 @@ import (
 )
 
 const (
-	stepAccount = iota
-	stepBackend
+	stepProfile = iota
+	stepProvider
 	stepModel
 	stepMux
-	stepSafe
 	stepConfirm
 )
 
-type modelsMsg struct {
-	backend string
-	models  []string
-	err     error
+// draft is what a form edits: an alias (profile and model) or a profile (provider, model, mux).
+type draft struct {
+	name, kind                    string
+	isNew                         bool
+	profile, provider, model, mux string
 }
 
-// aliasModel walks through an alias's fields one chooser at a time.
-type aliasModel struct {
+type modelsMsg struct {
+	provider string
+	models   []string
+	err      error
+}
+
+type formModel struct {
 	cfg     *Config
-	alias   Alias
-	isNew   bool
-	step    int
+	d       draft
+	steps   []int
+	at      int
 	ch      chooser
-	logins  map[string]Login
 	loading string
 	note    string
 	saved   bool
-	width   int
 	first   tea.Cmd
 }
 
-// aliasForm asks for an alias's account, backend, model and multiplexer. It
-// reports false when the person backs out.
-func aliasForm(cfg *Config, a Alias, isNew bool) (Alias, bool, error) {
-	m := &aliasModel{cfg: cfg, alias: a, isNew: isNew, logins: loadLogins(loginsPath())}
-	m.first = m.enter(stepAccount)
+// runForm walks through the draft's fields one chooser at a time. It reports
+// false when the person backs out.
+func runForm(cfg *Config, d draft) (draft, bool, error) {
+	m := newForm(cfg, d)
 	if _, err := tea.NewProgram(m, tea.WithOutput(os.Stderr)).Run(); err != nil {
-		return a, false, err
+		return d, false, err
 	}
-	return m.alias, m.saved, nil
+	return m.d, m.saved, nil
 }
 
-func (m *aliasModel) Init() tea.Cmd { return m.first }
-
-func (m *aliasModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	return m, m.update(msg)
+func newForm(cfg *Config, d draft) *formModel {
+	m := &formModel{cfg: cfg, d: d}
+	m.steps = []int{stepProvider, stepModel, stepMux, stepConfirm}
+	if d.kind == "alias" {
+		m.steps = []int{stepProfile, stepModel, stepConfirm}
+	}
+	m.first = m.enter(0)
+	return m
 }
 
-func (m *aliasModel) enter(step int) tea.Cmd {
-	m.step, m.note, m.loading = step, "", ""
-	switch step {
-	case stepAccount:
-		opts := []option{{value: "", label: "(none)", note: "no Claude login: for openclaude and other non-Claude backends", dim: true}}
-		for _, a := range m.cfg.Accounts {
-			state, _ := m.logins[a.Name].State(time.Now())
-			if _, ok := m.logins[a.Name]; !ok {
-				state = ""
-			}
-			opts = append(opts, option{value: a.Name, label: a.Name, note: strings.TrimSpace(a.Label + "  " + state)})
+func (m *formModel) step() int { return m.steps[m.at] }
+
+// provider is the one the model is chosen from: the alias's profile's, or the profile's own.
+func (m *formModel) provider() Provider {
+	name := m.d.provider
+	if m.d.kind == "alias" {
+		if a := m.cfg.account(m.d.profile); a != nil {
+			name = a.Provider
 		}
-		cur := m.alias.Account
-		if m.isNew && cur == "" && len(m.cfg.Accounts) > 0 {
-			cur = m.cfg.Accounts[0].Name
-		}
-		m.ch = newChooser("Account for "+m.alias.Name, opts, cur, false)
-	case stepBackend:
+	}
+	b, _ := m.cfg.Provider(name)
+	return b
+}
+
+func (m *formModel) enter(at int) tea.Cmd {
+	m.at, m.note, m.loading = at, "", ""
+	switch m.step() {
+	case stepProfile:
 		var opts []option
-		for _, b := range m.cfg.AllBackends() {
+		for _, a := range m.cfg.Accounts {
+			p, _ := m.cfg.Profile(a.Name)
+			opts = append(opts, option{value: a.Name, label: a.Name, note: strings.TrimSpace(a.Label + "  " + p.Provider.Name)})
+		}
+		m.ch = newChooser("Profile for "+m.d.name, opts, m.d.profile, false)
+	case stepProvider:
+		var opts []option
+		for _, b := range m.cfg.AllProviders() {
 			note := cmp.Or(b.Command, "claude")
 			if b.BaseURL != "" {
 				note += " → " + b.BaseURL
@@ -87,58 +99,32 @@ func (m *aliasModel) enter(step int) tea.Cmd {
 			}
 			opts = append(opts, option{value: b.Name, label: b.Name, note: note})
 		}
-		m.ch = newChooser("Backend", opts, cmp.Or(m.alias.Backend, defaultBackend), false)
+		m.ch = newChooser("Provider", opts, cmp.Or(m.d.provider, defaultProvider), false)
 	case stepModel:
-		b, _ := m.cfg.Backend(m.alias.Backend)
+		b := m.provider()
 		if b.BaseURL != "" {
 			m.loading = "asking " + b.Name + " which models it serves..."
 			return func() tea.Msg { return fetchModels(b) }
 		}
 		m.setModels(b, nil, nil)
 	case stepMux:
-		def := cmp.Or(m.cfg.Mux, "none")
-		opts := []option{{value: "", label: "(default)", note: "follows the config's mux, now " + def}}
+		opts := []option{{value: "", label: "(default)", note: "follows the config's mux, now " + cmp.Or(m.cfg.Mux, "none")}}
 		for _, x := range muxes {
-			note := ""
+			note := "run Claude directly in this terminal"
 			if x != "none" {
+				note = ""
 				if _, err := exec.LookPath(x); err != nil {
 					note = "not installed; falls back to none"
 				}
-			} else {
-				note = "run Claude directly in this terminal"
 			}
 			opts = append(opts, option{value: x, label: x, note: note, dim: note != "" && x != "none"})
 		}
-		m.ch = newChooser("Multiplexer", opts, m.alias.Mux, false)
-	case stepSafe:
-		cur := "skip"
-		if m.alias.Safe {
-			cur = "safe"
-		}
-		m.ch = newChooser("Permission prompts", []option{
-			{value: "skip", label: "skip prompts", note: "the backend's default: Claude acts without asking"},
-			{value: "safe", label: "safe", note: "Claude asks before edits and commands"},
-		}, cur, false)
+		m.ch = newChooser("Multiplexer", opts, m.d.mux, false)
 	}
 	return nil
 }
 
-func (m *aliasModel) promptsText() string {
-	switch {
-	case !m.skipsPrompts():
-		return "asks"
-	case m.alias.Safe:
-		return good.Render("safe")
-	}
-	return working.Render("skipped")
-}
-
-func (m *aliasModel) skipsPrompts() bool {
-	b, _ := m.cfg.Backend(m.alias.Backend)
-	return b.SkipPermissions
-}
-
-func fetchModels(b Backend) tea.Msg {
+func fetchModels(b Provider) tea.Msg {
 	models, err := listModels(b, os.Getenv)
 	if err != nil && len(b.Start) > 0 {
 		if runStart(b.Start) == nil {
@@ -151,51 +137,62 @@ func fetchModels(b Backend) tea.Msg {
 	return modelsMsg{b.Name, models, err}
 }
 
-func (m *aliasModel) setModels(b Backend, models []string, err error) {
+// inherited names the model used when this one is left empty.
+func (m *formModel) inherited() string {
+	if m.d.kind == "alias" {
+		if a := m.cfg.account(m.d.profile); a != nil {
+			p, _ := m.cfg.Profile(a.Name)
+			return "the profile's: " + cmp.Or(shortModel(p.Model), "provider default")
+		}
+	}
+	return "the provider's: " + cmp.Or(shortModel(m.provider().Model), "its own choice")
+}
+
+func (m *formModel) setModels(b Provider, models []string, err error) {
 	m.loading = ""
-	var opts []option
+	opts := []option{{value: "", label: "(default)", note: m.inherited()}}
 	switch {
 	case b.BaseURL != "" && err != nil:
-		m.note = fmt.Sprintf("%s is not answering (%v); type a model id", b.Name, err)
+		m.note = b.Name + " is not answering (" + err.Error() + "); type a model id"
 	case b.BaseURL != "":
 		for _, id := range models {
-			opts = append(opts, option{value: id, label: id})
+			note := ""
+			if short := shortModel(id); short != id {
+				note = id
+			}
+			opts = append(opts, option{value: id, label: shortModel(id), note: note})
 		}
 	case cmp.Or(b.Command, "claude") == "claude":
-		opts = []option{{value: "", label: "(default)", note: "Claude Code's own choice"}}
 		for _, id := range []string{"opus", "sonnet", "haiku", "opus[1m]", "sonnet[1m]"} {
 			opts = append(opts, option{value: id, label: id})
 		}
-	default:
-		opts = []option{{value: "", label: "(default)", note: "the program's own setting"}}
 	}
-	m.ch = newChooser("Model", opts, m.alias.Model, true)
+	m.ch = newChooser("Default model", opts, m.d.model, true)
 }
 
-func (m *aliasModel) update(msg tea.Msg) tea.Cmd {
+func (m *formModel) Init() tea.Cmd { return m.first }
+
+func (m *formModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	return m, m.update(msg)
+}
+
+func (m *formModel) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width = msg.Width
 	case modelsMsg:
-		b, _ := m.cfg.Backend(m.alias.Backend)
-		if m.step == stepModel && m.loading != "" && msg.backend == b.Name {
-			m.setModels(b, msg.models, msg.err)
+		if m.step() == stepModel && m.loading != "" && msg.provider == m.provider().Name {
+			m.setModels(m.provider(), msg.models, msg.err)
 		}
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c":
 			return tea.Quit
 		case "esc", "shift+tab":
-			if m.step == stepAccount {
+			if m.at == 0 {
 				return tea.Quit
 			}
-			back := m.step - 1
-			if back == stepSafe && !m.skipsPrompts() {
-				back = stepMux
-			}
-			return m.enter(back)
+			return m.enter(m.at - 1)
 		}
-		if m.step == stepConfirm {
+		if m.step() == stepConfirm {
 			if msg.String() == "enter" {
 				m.saved = true
 				return tea.Quit
@@ -209,56 +206,49 @@ func (m *aliasModel) update(msg tea.Msg) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		switch m.step {
-		case stepAccount:
-			m.alias.Account = v
-		case stepBackend:
-			if v != m.alias.Backend {
-				m.alias.Model = ""
+		switch m.step() {
+		case stepProfile:
+			if v != m.d.profile {
+				m.d.model = ""
 			}
-			m.alias.Backend = v
-			if v == defaultBackend {
-				m.alias.Backend = ""
+			m.d.profile = v
+		case stepProvider:
+			if v == defaultProvider {
+				v = ""
 			}
+			if v != m.d.provider {
+				m.d.model = ""
+			}
+			m.d.provider = v
 		case stepModel:
-			m.alias.Model = v
+			m.d.model = v
 		case stepMux:
-			m.alias.Mux = v
-			if !m.skipsPrompts() {
-				m.alias.Safe = false
-				m.step = stepConfirm
-				return nil
-			}
-		case stepSafe:
-			m.alias.Safe = v == "safe"
-			m.step = stepConfirm
-			return nil
+			m.d.mux = v
 		}
-		return m.enter(m.step + 1)
+		return m.enter(m.at + 1)
 	}
 	return nil
 }
 
-func (m *aliasModel) View() string {
+func (m *formModel) View() string {
 	if m.saved {
 		return ""
 	}
 	verb := "Edit"
-	if m.isNew {
+	if m.d.isNew {
 		verb = "New"
 	}
 	var b strings.Builder
-	b.WriteString(titleBar.Render(" "+verb+" alias "+m.alias.Name+" ") + "  " + dim.Render(orDash(describe(m.alias))) + "\n\n")
+	b.WriteString(titleBar.Render(" "+verb+" "+m.d.kind+" "+m.d.name+" ") + "\n\n")
 	switch {
-	case m.step == stepConfirm:
-		b.WriteString(fields(
-			"account", orDash(m.alias.Account),
-			"backend", cmp.Or(m.alias.Backend, defaultBackend),
-			"model", cmp.Or(m.alias.Model, "(default)"),
-			"mux", cmp.Or(m.alias.Mux, "(default)"),
-			"prompts", m.promptsText(),
-			"command", m.alias.Name+"claude",
-		) + "\n\n" + keyHints(200, "enter", "save", "esc", "back", "ctrl+c", "cancel") + "\n")
+	case m.step() == stepConfirm:
+		model := cmp.Or(m.d.model, "(default) "+m.inherited())
+		if m.d.kind == "alias" {
+			b.WriteString(fields("profile", m.d.profile, "model", model, "command", m.d.name+"claude"))
+		} else {
+			b.WriteString(fields("provider", cmp.Or(m.d.provider, defaultProvider), "model", model, "mux", cmp.Or(m.d.mux, "(default)")))
+		}
+		b.WriteString("\n\n" + keyHints(200, "enter", "save", "esc", "back", "ctrl+c", "cancel") + "\n")
 	case m.loading != "":
 		b.WriteString(working.Render(m.loading) + "\n")
 	default:

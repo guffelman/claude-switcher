@@ -49,57 +49,50 @@ Hook it into your shell so `claude` shows the menu and the shortcuts exist:
 | fish | `~/.config/fish/config.fish`: `claude-switcher init fish \| source` |
 | PowerShell | `$PROFILE`: `claude-switcher init powershell \| Out-String \| Invoke-Expression` |
 
-Every account and alias also gets a `<name>claude` command, written as a small script next to the `claude-switcher` binary (set `"shimDir"` in the config to put them elsewhere). They appear and disappear as you add and remove aliases, with no new shell needed. A file of the same name that claude-switcher did not write is left alone.
+Every profile and alias also gets a `<name>claude` command, written as a small script next to the `claude-switcher` binary (set `"shimDir"` in the config to put them elsewhere). They appear and disappear as you add and remove them, with no new shell needed. A file of the same name that claude-switcher did not write is left alone.
 
 ## Use
 
 | Command | Does |
 | --- | --- |
-| `claude [args]` | menu, then Claude as that account or alias |
-| `workclaude [args]`, `wclaude [args]` | Claude as `work`, no menu (one per name and alias) |
-| `claude-switcher run [--mux m] [--backend b] [--model id] <name> [args]` | same, by name, alias or menu number; the flags override the alias for this launch |
+| `claude [args]` | menu, then Claude as that profile or alias |
+| `workclaude [args]`, `wclaude [args]` | Claude as `work`, no menu (one per profile and alias) |
+| `claude-switcher run [--mux m] [--model id] [--safe] <name> [args]` | same, by profile, alias or menu number |
+| `claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m]` | change a profile; with no flags, in a terminal, pick from lists |
 | `claude-switcher alias [add\|edit\|remove] <name>` | manage aliases (below); with no arguments, list them |
-| `claude-switcher status` | every account's login, plan and when the login expires |
-| `claude-switcher login <account>`, `logout <account>` | sign an account in or out (`claude auth login` as that account; `--console`, `--sso` and `--email` pass through) |
-| `claude-switcher backends` | the programs and model servers aliases can use |
-| `claude-switcher list` | accounts and their config dirs |
-| `claude-switcher share <account>` | link shared config into an account again, e.g. after adding a skills dir |
-| `claude-switcher remove <account>` | forget an account; its dir is kept |
+| `claude-switcher status` | every profile's login, plan and when the login expires |
+| `claude-switcher login <profile>`, `logout <profile>` | sign a profile in or out (`claude auth login` as that profile; `--console`, `--sso` and `--email` pass through) |
+| `claude-switcher providers` | the programs and model servers profiles can use |
+| `claude-switcher list` | profiles and their config dirs |
+| `claude-switcher share <profile>` | link shared config into a profile again, e.g. after adding a skills dir |
+| `claude-switcher remove <profile>` | forget a profile and its aliases; its dir is kept |
 | `claude-switcher sessions` | browse, summarize and manage sessions (below) |
 
-The menu lists every account and alias with its login state, how long until the login expires, its backend and its multiplexer. Type to filter (a name, alias, menu number or email), `enter` to launch, `tab` to change the multiplexer for this launch, `ctrl+s` to keep permission prompts for this launch, `ctrl+l` / `ctrl+o` to log the account in or out, `ctrl+e` to edit an alias and `ctrl+r` to check logins again.
+`--model <id>` and `--safe` also work among Claude's own arguments, so `localclaude --model qwen --safe` works like `run`: `--model` picks the provider's model for this launch (checked against what a local server serves) and `--safe` keeps permission prompts on a provider that skips them.
+
+The menu has one row per profile: its account, login state and time left, provider and model, multiplexer, and its aliases. Type to filter (a profile, alias, menu number or email); typing an alias exactly and pressing `enter` launches that alias. `tab` changes the multiplexer for this launch, `ctrl+s` keeps permission prompts for this launch, `ctrl+e` edits the profile, `ctrl+l` / `ctrl+o` log it in or out and `ctrl+r` checks logins again.
 
 The menu is skipped when `CLAUDE_CONFIG_DIR` is already set, when stdin or stdout is not a terminal, and for one-shot flags (`-p`, `--print`, `--version`, `--help`), so scripts and pipes keep working. In those cases Claude runs with your environment unchanged.
 
-## Aliases
+## Profiles and providers
 
-An alias is a launch profile: an account plus, optionally, a backend, a model and a multiplexer.
+A profile is a config dir with one provider, an optional default model and an optional multiplexer. Profiles may share a config dir, so a local-model profile can keep the same settings and history as a Claude one:
 
 ```
-claude-switcher alias add w --account work
-claude-switcher alias add wopus --account work --model opus
-claude-switcher alias add tiel --account personal --backend omlx --model Tiel-Coder-35B --mux none
-claude-switcher alias edit tiel --mux tmux
-claude-switcher alias remove wopus
-claude-switcher alias
+claude-switcher add local --dir ~/.claude --provider omlx --label "Tiel on oMLX"
+claude-switcher edit work --model opus --mux tmux
 ```
 
-`--safe` (or `--safe=false` to undo) keeps Claude's permission prompts on a backend that skips them, such as a local model set up with `"skipPermissions": true`. `run --safe` and `ctrl+s` in the menu do the same for one launch.
-
-In a terminal, `add` and `edit` ask for anything you leave out: pick the account, backend, model (listed from the backend's server) and multiplexer from filterable lists. An empty value (`--model ""`) clears a field. Adding a name that exists, or editing or removing one that does not, is an error that names the closest match.
-
-## Backends
-
-| Backend | Runs | Notes |
+| Provider | Runs | Notes |
 | --- | --- | --- |
-| `claude` (default) | Claude Code | the account's own login |
+| `claude` (default) | Claude Code | the profile's own login |
 | `omlx` | Claude Code against a local oMLX server at `http://127.0.0.1:8000` | starts oMLX when it is not running, and checks that it serves the model |
-| `openclaude` | [OpenClaude](https://github.com/Gitlawb/openclaude), if installed | uses its own `/provider` setup unless the backend sets `baseURL` |
+| `openclaude` | [OpenClaude](https://github.com/Gitlawb/openclaude), if installed | uses its own `/provider` setup unless the provider sets `baseURL` |
 
-Add your own, or replace a built-in, in the config's `backends` list:
+Add your own, or replace a built-in, in the config's `providers` list:
 
 ```json
-"backends": [
+"providers": [
   {"name": "omlx", "command": "claude", "api": "anthropic", "baseURL": "http://127.0.0.1:8000",
    "model": "Tiel-Coder-35B", "context": 131072, "skipPermissions": true,
    "start": ["/Applications/oMLX.app/Contents/MacOS/omlx-cli", "start"]},
@@ -107,13 +100,28 @@ Add your own, or replace a built-in, in the config's `backends` list:
 ]
 ```
 
-`api: anthropic` points Claude Code at an Anthropic-compatible server (`ANTHROPIC_BASE_URL`, every model slot set to the profile's model, nonessential traffic off, `context` as the compaction window). `api: openai` sets the `OPENAI_*` variables OpenClaude reads. `apiKeyEnv` names a variable holding the server's key; without one a local server gets the placeholder `local`, and a real `ANTHROPIC_API_KEY` is never sent to it. `skipPermissions` starts Claude Code with `--dangerously-skip-permissions` unless the profile is safe. `env` adds variables, `args` goes before your own arguments, and `configVar` names the variable that receives the account's config dir (Claude Code's `CLAUDE_CONFIG_DIR` by default; none for other programs).
+`api: anthropic` points Claude Code at an Anthropic-compatible server (`ANTHROPIC_BASE_URL`, every model slot set to the launch's model, nonessential traffic off, `context` as the compaction window). `api: openai` sets the `OPENAI_*` variables OpenClaude reads. `apiKeyEnv` names a variable holding the server's key; without one a configured server gets the placeholder `local`, and real `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` values are never sent to it. `skipPermissions` starts Claude Code with `--dangerously-skip-permissions` unless the launch uses `--safe`. `env` adds variables, `args` goes before your own arguments, and `configVar` names the variable that receives the profile's config dir (Claude Code's `CLAUDE_CONFIG_DIR` by default; none for other programs).
+
+## Aliases
+
+An alias is another name for a profile, with its own default model if you give it one. The model a launch uses is the first of: `--model`, the alias's model, the profile's model, the provider's model.
+
+```
+claude-switcher alias add w --profile work
+claude-switcher alias add wopus --profile work --model opus
+claude-switcher alias add qwen --profile local --model Qwen3.8-27B-MLX-4bit
+claude-switcher alias edit qwen --model ""
+claude-switcher alias remove wopus
+claude-switcher alias
+```
+
+In a terminal, `add` and `edit` ask for anything you leave out: pick the profile and the model (listed from the profile's provider) from filterable lists. Adding a name that exists, or editing or removing one that does not, is an error that names the closest match.
 
 ## Multiplexers
 
-`"mux"` in the config sets the default: `tmux`, `zellij`, `screen` or `none` (the default). An alias can set its own, `tab` in the menu changes it for one launch, and `CLAUDE_SWITCHER_MUX` or `run --mux` overrides both. claude-switcher never installs one: if the chosen multiplexer is missing, inside a session of the same multiplexer, without a terminal, or for one-shot flags such as `-p`, Claude runs directly.
+`"mux"` in the config sets the default: `tmux`, `zellij`, `screen` or `none` (the default). A profile can set its own, `tab` in the menu changes it for one launch, and `CLAUDE_SWITCHER_MUX` or `run --mux` overrides both. claude-switcher never installs one: if the chosen multiplexer is missing, inside a session of the same multiplexer, without a terminal, or for one-shot flags such as `-p`, Claude runs directly.
 
-Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another account's `CLAUDE_CONFIG_DIR`). The environment travels in a private temporary file that the pane reads and deletes, never on a command line where `ps` would show it.
+Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another profile's `CLAUDE_CONFIG_DIR`). The environment travels in a private temporary file that the pane reads and deletes, never on a command line where `ps` would show it.
 
 ## What is shared
 

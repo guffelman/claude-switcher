@@ -19,7 +19,7 @@ func testConfig() *Config {
 			{Name: "work", Label: "me@work.example"},
 			{Name: "personal", Dir: "~/.claude"},
 		},
-		Aliases: []Alias{{Name: "w", Account: "work"}, {Name: "p", Account: "personal"}, {Name: "home", Account: "personal"}},
+		Aliases: []Alias{{Name: "w", Profile: "work"}, {Name: "p", Profile: "personal"}, {Name: "home", Profile: "personal"}},
 	}
 }
 
@@ -59,7 +59,7 @@ func TestAddValidates(t *testing.T) {
 	if err := cfg.Add(Account{Name: "side"}); err != nil {
 		t.Fatal(err)
 	}
-	must(t, cfg.AddAlias(Alias{Name: "s", Account: "side"}))
+	must(t, cfg.AddAlias(Alias{Name: "s", Profile: "side"}))
 	if a, _ := cfg.Resolve("s"); a == nil || a.Name != "side" {
 		t.Fatal("added account not resolvable")
 	}
@@ -75,7 +75,7 @@ func TestConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := LoadConfig(path)
-	if err != nil || len(got.Accounts) != 2 || len(got.Aliases) != 3 || got.Aliases[2] != (Alias{Name: "home", Account: "personal"}) {
+	if err != nil || len(got.Accounts) != 2 || len(got.Aliases) != 3 || got.Aliases[2] != (Alias{Name: "home", Profile: "personal"}) {
 		t.Fatalf("round trip lost data: %+v %v", got, err)
 	}
 }

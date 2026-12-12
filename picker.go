@@ -16,29 +16,23 @@ import (
 )
 
 type pickRow struct {
-	name    string
 	number  int
-	alias   bool
 	profile Profile
+	aliases []Alias
 }
 
-func (r pickRow) account() string {
-	if r.profile.Account == nil {
-		return ""
-	}
-	return r.profile.Account.Name
-}
+func (r pickRow) name() string { return r.profile.Account.Name }
 
 type pickResult struct {
 	action string // launch, login, logout, edit or "" to quit
-	name   string
+	name   string // the profile, or the alias typed to launch it
 	mux    string
 	safe   bool
 }
 
 type loginsMsg map[string]Login
 
-// picker is the `claude` menu: every account and alias with its login state.
+// picker is the `claude` menu: one row per profile, with its login, provider and aliases.
 type picker struct {
 	cfg      *Config
 	home     string
@@ -62,26 +56,21 @@ type picker struct {
 func newPicker(cfg *Config, home string, logins map[string]Login, fetch func() map[string]Login) *picker {
 	ti := textinput.New()
 	ti.Prompt = "› "
-	ti.Placeholder = "type a name, alias or email"
+	ti.Placeholder = "type a profile, alias or email"
 	ti.Focus()
 	p := &picker{cfg: cfg, home: home, filter: ti, logins: logins, fetch: fetch, mux: map[string]string{}, safe: map[string]bool{}, width: 100, now: time.Now}
-	add := func(name string, number int, alias bool) {
-		if prof, err := cfg.Profile(name); err == nil {
-			p.rows = append(p.rows, pickRow{name: name, number: number, alias: alias, profile: prof})
-		}
-	}
 	for i, a := range cfg.Accounts {
-		add(a.Name, i+1, false)
+		prof, err := cfg.Profile(a.Name)
+		if err != nil {
+			continue
+		}
+		row := pickRow{number: i + 1, profile: prof}
 		for _, al := range cfg.Aliases {
-			if al.Account == a.Name {
-				add(al.Name, 0, true)
+			if al.Profile == a.Name {
+				row.aliases = append(row.aliases, al)
 			}
 		}
-	}
-	for _, al := range cfg.Aliases {
-		if al.Account == "" {
-			add(al.Name, 0, true)
-		}
+		p.rows = append(p.rows, row)
 	}
 	p.refilter()
 	return p
@@ -99,13 +88,29 @@ func (p *picker) refresh() tea.Cmd {
 	return func() tea.Msg { return loginsMsg(p.fetch()) }
 }
 
+func (p *picker) query() string { return strings.ToLower(strings.TrimSpace(p.filter.Value())) }
+
 func (p *picker) rowText(r pickRow) string {
-	l := p.logins[r.account()]
-	return strings.ToLower(strings.Join([]string{r.name, r.account(), l.Email, r.profile.Backend.Name, r.profile.Model}, " "))
+	parts := []string{r.name(), p.logins[r.name()].Email, r.profile.Account.Label, r.profile.Provider.Name, r.profile.Model}
+	for _, a := range r.aliases {
+		parts = append(parts, a.Name)
+	}
+	return strings.ToLower(strings.Join(parts, " "))
+}
+
+// typedAlias is the alias whose name was typed exactly, if any.
+func (p *picker) typedAlias(r pickRow) *Alias {
+	q := p.query()
+	for i, a := range r.aliases {
+		if a.Name == q {
+			return &r.aliases[i]
+		}
+	}
+	return nil
 }
 
 func (p *picker) refilter() {
-	q := strings.ToLower(strings.TrimSpace(p.filter.Value()))
+	q := p.query()
 	p.shown = p.shown[:0]
 	type hit struct{ i, score int }
 	var hits []hit
@@ -116,9 +121,9 @@ func (p *picker) refilter() {
 		}
 		score, _, ok := fuzzyMatch(q, p.rowText(r))
 		switch {
-		case r.name == q || strconv.Itoa(r.number) == q:
+		case r.name() == q || strconv.Itoa(r.number) == q || p.typedAlias(r) != nil:
 			score, ok = score+2000, true
-		case strings.HasPrefix(r.name, q):
+		case strings.HasPrefix(r.name(), q):
 			score += 1000
 		}
 		if ok {
@@ -140,7 +145,7 @@ func (p *picker) selected() *pickRow {
 }
 
 func (p *picker) muxOf(r pickRow) string {
-	return cmp.Or(p.mux[r.name], r.profile.Mux)
+	return cmp.Or(p.mux[r.name()], r.profile.Mux)
 }
 
 func (p *picker) finish(action string) tea.Cmd {
@@ -148,7 +153,11 @@ func (p *picker) finish(action string) tea.Cmd {
 	if r == nil {
 		return nil
 	}
-	p.result = pickResult{action: action, name: r.name, mux: p.mux[r.name], safe: p.safe[r.name]}
+	name := r.name()
+	if a := p.typedAlias(*r); a != nil && action == "launch" {
+		name = a.Name
+	}
+	p.result = pickResult{action: action, name: name, mux: p.mux[r.name()], safe: p.safe[r.name()]}
 	p.done = true
 	return tea.Quit
 }
@@ -168,8 +177,7 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (p *picker) key(k tea.KeyMsg) tea.Cmd {
 	if p.confirm != "" {
-		r := p.selected()
-		if k.String() == "y" && r != nil {
+		if k.String() == "y" && p.selected() != nil {
 			return p.finish(p.confirm)
 		}
 		p.confirm, p.status = "", ""
@@ -201,36 +209,35 @@ func (p *picker) key(k tea.KeyMsg) tea.Cmd {
 				step = len(muxes) - 1
 			}
 			i := slices.Index(muxes, p.muxOf(*r))
-			p.mux[r.name] = muxes[(i+step)%len(muxes)]
-			if p.mux[r.name] == r.profile.Mux {
-				delete(p.mux, r.name)
+			p.mux[r.name()] = muxes[(i+step)%len(muxes)]
+			if p.mux[r.name()] == r.profile.Mux {
+				delete(p.mux, r.name())
 			}
 		}
 	case "ctrl+s":
-		r := p.selected()
-		switch {
-		case r == nil:
-		case !r.profile.Backend.SkipPermissions || r.profile.Safe:
-			p.status = "this profile already asks before actions"
-		default:
-			p.safe[r.name] = !p.safe[r.name]
+		if r := p.selected(); r != nil {
+			if !r.profile.Provider.SkipPermissions {
+				p.status = r.profile.Provider.Name + " already asks before actions"
+			} else {
+				p.safe[r.name()] = !p.safe[r.name()]
+			}
 		}
 	case "ctrl+l", "ctrl+o":
 		r := p.selected()
-		if r == nil || r.account() == "" {
-			p.status = "this profile has no Claude account"
+		if r == nil {
+			return nil
+		}
+		if !r.profile.needsLogin() {
+			p.status = r.name() + " runs on " + r.profile.Provider.Name + " and needs no Claude login"
 			return nil
 		}
 		if k.String() == "ctrl+l" {
 			return p.finish("login")
 		}
 		p.confirm = "logout"
-		p.status = fmt.Sprintf("log %s out? y/n", r.account())
+		p.status = fmt.Sprintf("log %s out? y/n", r.name())
 	case "ctrl+e":
-		if r := p.selected(); r != nil && r.alias {
-			return p.finish("edit")
-		}
-		p.status = "only aliases can be edited here; accounts use claude-switcher add/remove"
+		return p.finish("edit")
 	case "ctrl+r":
 		return p.refresh()
 	default:
@@ -249,17 +256,17 @@ func (p *picker) View() string {
 		return ""
 	}
 	var b strings.Builder
-	title := titleBar.Render(" claude-switcher ")
-	right := dim.Render(fmt.Sprintf("%d accounts · %d aliases", len(p.cfg.Accounts), len(p.cfg.Aliases)))
+	right := dim.Render(fmt.Sprintf("%d profiles · %d aliases", len(p.cfg.Accounts), len(p.cfg.Aliases)))
 	if p.checking {
 		right = working.Render("● checking logins")
 	}
-	b.WriteString(title + "  " + right + "\n\n")
+	b.WriteString(titleBar.Render(" claude-switcher ") + "  " + right + "\n\n")
 	b.WriteString(" " + p.filter.View() + "\n\n")
 	c := p.cols()
-	b.WriteString(dim.Render(truncateWidth("     "+padRight("#", 3)+padRight("NAME", c.name)+padRight("ACCOUNT", c.who)+padRight("LOGIN", c.login)+padRight("BACKEND", c.backend)+"MUX", p.width)) + "\n")
+	head := "     " + padRight("#", 3) + padRight("PROFILE", c.name) + padRight("ACCOUNT", c.who) + padRight("LOGIN", c.login) + padRight("PROVIDER", c.provider) + padRight("MUX", c.mux) + "ALIASES"
+	b.WriteString(dim.Render(truncateWidth(head, p.width)) + "\n")
 	for row, i := range p.shown {
-		b.WriteString(p.line(i, row == p.cursor, c) + "\n")
+		b.WriteString(p.line(p.rows[i], row == p.cursor, c) + "\n")
 	}
 	if len(p.shown) == 0 {
 		b.WriteString(dim.Render("     nothing matches; esc clears the filter") + "\n")
@@ -268,110 +275,98 @@ func (p *picker) View() string {
 	if p.status != "" {
 		b.WriteString(" " + working.Render(p.status) + "\n")
 	} else {
-		b.WriteString(" " + keyHints(p.width-2, "enter", "launch", "tab", "multiplexer", "ctrl+s", "safe", "ctrl+l", "log in", "ctrl+o", "log out", "ctrl+e", "edit alias", "ctrl+r", "recheck", "esc", "quit") + "\n")
+		b.WriteString(" " + keyHints(p.width-2, "enter", "launch", "tab", "multiplexer", "ctrl+s", "safe", "ctrl+e", "edit", "ctrl+l", "log in", "ctrl+o", "log out", "ctrl+r", "recheck", "esc", "quit") + "\n")
 	}
 	return b.String()
 }
 
-type pickCols struct{ name, who, login, backend int }
+type pickCols struct{ name, who, login, provider, mux int }
 
 func (p *picker) cols() pickCols {
-	c := pickCols{name: 16, login: 20}
+	c := pickCols{name: 14, login: 18, mux: 8}
 	for _, r := range p.rows {
-		c.name = max(c.name, lipgloss.Width(r.name)+5)
+		c.name = max(c.name, lipgloss.Width(r.name())+3)
 	}
-	flex := min(max((p.width-5-3-c.name-c.login-8)/2, 12), 34)
-	c.who, c.backend = flex, flex
+	flex := min(max((p.width-5-3-c.name-c.login-c.mux-16)/2, 12), 34)
+	c.who, c.provider = flex, flex
 	return c
 }
 
-// treeGlyph shows an alias under its account: the last alias of a group gets the closing corner.
-func (p *picker) treeGlyph(i int) string {
-	r := p.rows[i]
-	if !r.alias || r.account() == "" {
-		return ""
+func (p *picker) loginCell(r pickRow) string {
+	if !r.profile.needsLogin() {
+		return dim.Render("○ not needed")
 	}
-	if i+1 < len(p.rows) && p.rows[i+1].alias && p.rows[i+1].account() == r.account() {
-		return "├ "
+	l, known := p.logins[r.name()]
+	if !known {
+		return dim.Render("○ checking")
 	}
-	return "└ "
+	state, lvl := l.State(p.now())
+	state = strings.TrimPrefix(state, "expires in ")
+	if l.LoggedIn && l.ExpiresAt != nil && l.ExpiresAt.After(p.now()) {
+		state += " left"
+	}
+	return levelStyle(lvl).Render("● ") + state
 }
 
-func (p *picker) line(i int, sel bool, c pickCols) string {
-	r := p.rows[i]
-	num := "   "
-	if r.number > 0 {
-		num = padRight(fmt.Sprintf("%d", r.number), 3)
-	}
-	name := r.name
-	if g := p.treeGlyph(i); g != "" && p.filter.Value() == "" {
-		name = dim.Render(g) + name
-	}
-	l, known := p.logins[r.account()]
-	who := ""
-	switch {
-	case r.alias && r.account() != "":
-		who = dim.Render("→ " + r.account())
-	case r.alias:
-		who = dim.Render("no account")
-	default:
-		who = cmp.Or(l.Email, r.profile.Account.Label)
-	}
-	login := ""
-	if !r.profile.needsLogin() {
-		login = dim.Render("○ not needed")
-	} else if r.account() != "" && known {
-		state, lvl := l.State(p.now())
-		state = strings.TrimPrefix(state, "expires in ")
-		if l.LoggedIn && l.ExpiresAt != nil && l.ExpiresAt.After(p.now()) {
-			state += " left"
-		}
-		login = levelStyle(lvl).Render("● ") + state
-		if r.alias {
-			login = dim.Render("● " + state)
-		}
-	} else if r.account() != "" {
-		login = dim.Render("○ checking")
-	}
-	backend := r.profile.Backend.Name
-	if r.profile.Backend.SkipPermissions {
-		if r.profile.Safe || p.safe[r.name] {
-			backend += " " + good.Render("safe")
+func (p *picker) providerCell(r pickRow) string {
+	s := r.profile.Provider.Name
+	if r.profile.Provider.SkipPermissions {
+		if p.safe[r.name()] {
+			s += " " + good.Render("safe")
 		} else {
-			backend += " " + working.Render("no prompts")
+			s += " " + working.Render("no prompts")
 		}
 	}
 	if r.profile.Model != "" {
-		backend += dim.Render(" · " + shortModel(r.profile.Model))
+		s += dim.Render(" · " + shortModel(r.profile.Model))
+	}
+	return s
+}
+
+func (p *picker) line(r pickRow, sel bool, c pickCols) string {
+	num := padRight(strconv.Itoa(r.number), 3)
+	name := r.name()
+	who := cmp.Or(p.logins[r.name()].Email, r.profile.Account.Label)
+	if !r.profile.needsLogin() {
+		who = dim.Render(cmp.Or(r.profile.Account.Label, "-"))
 	}
 	mux := p.muxOf(r)
-	if _, over := p.mux[r.name]; over {
+	if _, over := p.mux[r.name()]; over {
 		mux = accent.Render(mux + "*")
 	} else if mux == "none" {
 		mux = dim.Render(mux)
+	}
+	var aliases []string
+	typed := p.typedAlias(r)
+	for _, a := range r.aliases {
+		n := a.Name
+		if typed != nil && typed.Name == a.Name {
+			n = accent.Render(n)
+		}
+		aliases = append(aliases, n)
 	}
 	cursor := "   "
 	if sel {
 		cursor = accent.Render(" ▌ ")
 		name = accent.Render(name)
-	} else if r.alias {
-		name = label.Render(name)
 	}
-	line := cursor + "  " + dim.Render(num) + padRight(name, c.name) + padRight(truncateWidth(who, c.who-1), c.who) + padRight(truncateWidth(login, c.login-1), c.login) + padRight(truncateWidth(backend, c.backend-1), c.backend) + mux
+	line := cursor + "  " + dim.Render(num) + padRight(name, c.name) + padRight(truncateWidth(who, c.who-1), c.who) +
+		padRight(p.loginCell(r), c.login) + padRight(truncateWidth(p.providerCell(r), c.provider-1), c.provider) +
+		padRight(mux, c.mux) + strings.Join(aliases, dim.Render(", "))
 	return truncateWidth(line, p.width)
 }
 
 // shortModel drops a Hugging Face owner prefix, which is long and rarely what tells models apart.
-// needsLogin is false for profiles whose model is served elsewhere, such as a local server.
-func (p Profile) needsLogin() bool {
-	return p.Account != nil && p.Backend.BaseURL == "" && cmp.Or(p.Backend.Command, "claude") == "claude"
-}
-
 func shortModel(m string) string {
 	if _, rest, ok := strings.Cut(m, "--"); ok {
 		return rest
 	}
 	return m
+}
+
+// needsLogin is false for profiles whose model is served elsewhere, such as a local server.
+func (p Profile) needsLogin() bool {
+	return p.Account != nil && p.Provider.BaseURL == "" && cmp.Or(p.Provider.Command, "claude") == "claude"
 }
 
 func (p *picker) detail() string {
@@ -380,59 +375,61 @@ func (p *picker) detail() string {
 	if r == nil {
 		return box.Render(dim.Render("nothing selected"))
 	}
-	b := r.profile.Backend
+	b := r.profile.Provider
 	where := b.Name
 	if w := cmp.Or(b.BaseURL, cmp.Or(b.Command, "claude")); w != b.Name {
 		where += " (" + w + ")"
 	}
-	lines := []string{accent.Render(r.name+"claude") + dim.Render("  "+cmp.Or(describe(p.aliasOf(r)), "account "+r.name))}
-	first := fields("backend", where, "mux", p.muxOf(*r))
-	if r.profile.Model != "" {
-		first = fields("backend", where, "model", r.profile.Model, "mux", p.muxOf(*r))
+	launch := r.name()
+	if a := p.typedAlias(*r); a != nil {
+		launch = a.Name
 	}
+	lines := []string{accent.Render(launch+"claude") + dim.Render("  enter runs it")}
+	kv := []string{"provider", where, "model", cmp.Or(r.profile.Model, "default"), "mux", p.muxOf(*r)}
 	if b.SkipPermissions {
-		prompts := working.Render("skipped") + dim.Render("  ctrl+s keeps them for this launch")
-		if r.profile.Safe || p.safe[r.name] {
-			prompts = good.Render("on (safe)")
+		prompts := working.Render("skipped") + dim.Render(" (ctrl+s or --safe keeps them)")
+		if p.safe[r.name()] {
+			prompts = good.Render("on for this launch")
 		}
-		first += label.Render("  ·  ") + label.Render("prompts") + " " + prompts
+		kv = append(kv, "prompts", prompts)
 	}
-	lines = append(lines, first)
-	if a := r.profile.Account; a != nil && !r.profile.needsLogin() {
-		lines = append(lines, dim.Render("no Claude login needed: the model runs on "+b.Name), fields("dir", a.ConfigDir(p.home)))
-	} else if a != nil {
-		l, known := p.logins[a.Name]
-		var login string
+	lines = append(lines, fields(kv...))
+	if !r.profile.needsLogin() {
+		lines = append(lines, dim.Render("no Claude login needed"))
+	} else {
+		l, known := p.logins[r.name()]
 		switch {
 		case !known:
-			login = dim.Render("login not checked yet")
+			lines = append(lines, dim.Render("login not checked yet"))
 		case l.Err != "":
-			login = working.Render(l.Err)
+			lines = append(lines, working.Render(l.Err))
 		case !l.LoggedIn:
-			login = bad.Render("not logged in") + dim.Render("  ctrl+l logs in")
+			lines = append(lines, bad.Render("not logged in")+dim.Render("  ctrl+l logs in"))
 		default:
 			exp := "never"
 			if l.ExpiresAt != nil {
 				exp = l.ExpiresAt.Local().Format("Mon Jan 2 15:04")
 			}
 			state, lvl := l.State(p.now())
-			login = fields("login", l.Email, "plan", orDash(l.Plan()), "expires", exp) + "  " + levelStyle(lvl).Render(state)
+			lines = append(lines, fields("login", l.Email, "plan", orDash(l.Plan()), "expires", exp)+"  "+levelStyle(lvl).Render(state))
 		}
-		lines = append(lines, login, fields("dir", a.ConfigDir(p.home)))
-	} else {
-		lines = append(lines, dim.Render("no Claude login: runs "+cmp.Or(b.Command, "claude")+" with its own settings"))
 	}
+	if len(r.aliases) > 0 {
+		var parts []string
+		for _, a := range r.aliases {
+			s := a.Name + "claude"
+			if a.Model != "" {
+				s += dim.Render(" (" + shortModel(a.Model) + ")")
+			}
+			parts = append(parts, s)
+		}
+		lines = append(lines, label.Render("aliases ")+strings.Join(parts, dim.Render(", ")))
+	}
+	lines = append(lines, fields("dir", r.profile.Account.ConfigDir(p.home)))
 	for i := range lines {
 		lines[i] = truncateWidth(lines[i], max(p.width-8, 20))
 	}
 	return box.Render(strings.Join(lines, "\n"))
-}
-
-func (p *picker) aliasOf(r *pickRow) Alias {
-	if a := p.cfg.alias(r.name); a != nil {
-		return *a
-	}
-	return Alias{}
 }
 
 func keyHints(width int, kv ...string) string {
@@ -465,15 +462,14 @@ func pickAndStart(cfg *Config, path, home string, args []string, log io.Writer) 
 			if res.mux != "" {
 				prof.Mux, prof.MuxSet = res.mux, true
 			}
-			prof.Safe = prof.Safe || res.safe
+			prof.Safe = res.safe
 			return start(prof, args, home, log)
 		case "login", "logout":
-			prof, _ := cfg.Profile(res.name)
-			if err := authCmd(cfg, home, res.action, []string{prof.Account.Name}); err != nil {
+			if err := authCmd(cfg, home, res.action, []string{res.name}); err != nil {
 				fmt.Fprintln(log, "claude-switcher:", err)
 			}
 		case "edit":
-			if err := addOrEdit(cfg, path, home, "edit", res.name, map[string]string{}, log); err != nil {
+			if err := editProfile(cfg, path, home, []string{res.name}, log); err != nil {
 				fmt.Fprintln(log, "claude-switcher:", err)
 			}
 		}

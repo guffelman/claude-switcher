@@ -13,39 +13,48 @@ import (
 
 var version = "dev"
 
-const usage = `claude-switcher: run Claude Code under one of several accounts, backends and multiplexers
+const usage = `claude-switcher: run Claude Code under several profiles, each with its own login, provider and model
 
 usage:
-  claude-switcher pick [claude args]     choose an account or alias, then run it
-  claude-switcher run [--mux m] [--backend b] [--model id] <account|alias> [claude args]
-                                          run without the menu; the flags override the alias for this launch
-  claude-switcher alias                  list aliases
-  claude-switcher alias add <name> [--account a] [--backend b] [--model id] [--mux m]
-  claude-switcher alias edit <name> [same flags]
-  claude-switcher alias remove <name>    in a terminal, add and edit ask for anything left out
-  claude-switcher status                 login state of every account and when it expires
-  claude-switcher login <account> [--console|--sso|--email e]
-  claude-switcher logout <account>
-  claude-switcher backends               list backends (claude, omlx, openclaude and any in the config)
-  claude-switcher add <name> [flags]     add an account and set up its config dir
+  claude-switcher pick [claude args]     choose a profile or alias, then run it
+  claude-switcher run [--mux m] [--model id] [--safe] <profile|alias> [claude args]
+                                          run without the menu
+  claude-switcher add <name> [flags]     add a profile and set up its config dir
       --label <text>     shown in the menu, e.g. an email address
-      --alias <a,b>      short names for the account
-      --dir <path>       config dir (default ~/.claude-<name>; ~/.claude is the standard one)
+      --provider <p>     claude (default), omlx, openclaude or one from the config
+      --model <id>       default model
+      --mux <m>          tmux, zellij, screen or none (default: the config's mux)
+      --alias <a,b>      short names for the profile
+      --dir <path>       config dir (default ~/.claude-<name>; ~/.claude is the standard one;
+                         profiles may share one)
       --from <path>      config to share from (default ~/.claude)
       --no-share         don't link shared config into the new dir
-      --no-projects      share config but keep this account's session history separate
+      --no-projects      share config but keep this profile's session history separate
+  claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m]
+  claude-switcher remove <profile>       forget a profile and its aliases (its dir is kept)
+  claude-switcher alias                  list aliases
+  claude-switcher alias add <name> [--profile p] [--model id]
+  claude-switcher alias edit <name> [--profile p] [--model id]
+  claude-switcher alias remove <name>    in a terminal, add and edit ask for anything left out
+  claude-switcher status                 every profile's login and when it expires
+  claude-switcher login <profile> [--console|--sso|--email e]
+  claude-switcher logout <profile>
+  claude-switcher providers              list providers
   claude-switcher share <name> [--from <path>] [--no-projects]
-                                          link shared config into an existing account again
-  claude-switcher remove <account>       forget an account and its aliases (its dir is kept)
-  claude-switcher list                   show accounts
+                                          link shared config into an existing profile again
+  claude-switcher list                   show profiles
   claude-switcher sessions [command]     list, summarize, open, move, merge and delete sessions
-                                          on every account and configured machine (sessions help)
+                                          on every profile and configured machine (sessions help)
   claude-switcher init <shell>           shell setup: zsh, bash, sh, fish, powershell
   claude-switcher version
 
-Every account and alias also gets a <name>claude command, written next to this binary
+--model <id> and --safe also work among Claude's own arguments, e.g. localclaude --model qwen --safe:
+--model picks the provider's model for this launch, --safe keeps permission prompts on a
+provider that skips them.
+
+Every profile and alias also gets a <name>claude command, written next to this binary
 (or to "shimDir" in the config). Multiplexers: tmux, zellij, screen, none; the config's
-"mux" sets the default and CLAUDE_SWITCHER_MUX overrides it for one launch.
+"mux" sets the default, a profile can set its own, and CLAUDE_SWITCHER_MUX overrides it for one launch.
 
 Accounts are stored in %s
 `
@@ -90,7 +99,7 @@ func run(args []string, out, log io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if p, err = o.apply(cfg, p); err != nil {
+		if p, err = o.apply(p); err != nil {
 			return err
 		}
 		return start(p, rest[1:], home, log)
@@ -100,8 +109,10 @@ func run(args []string, out, log io.Writer) error {
 		return statusCmd(cfg, home, out)
 	case "login", "logout":
 		return authCmd(cfg, home, cmd, rest)
-	case "backends":
-		return backendsCmd(cfg, out)
+	case "providers", "backends":
+		return providersCmd(cfg, out)
+	case "edit":
+		return editProfile(cfg, path, home, rest, log)
 	case "add":
 		return add(cfg, path, home, rest, log)
 	case "share":
@@ -177,8 +188,8 @@ func saveConfig(cfg *Config, path, home string, log io.Writer) error {
 
 // envProfile runs Claude with the environment as it is: no menu was shown.
 func (c *Config) envProfile() Profile {
-	b, _ := c.Backend(defaultBackend)
-	return Profile{Backend: b, Mux: cmp.Or(c.Mux, "none")}
+	b, _ := c.Provider(defaultProvider)
+	return Profile{Provider: b, Mux: cmp.Or(c.Mux, "none")}
 }
 
 func (c *Config) accountProfile(a Account) Profile {
@@ -199,11 +210,16 @@ func start(p Profile, args []string, home string, log io.Writer) error {
 		}
 		p.Mux = m
 	}
+	o, args := takeLaunchFlags(args)
+	p, err := o.apply(p)
+	if err != nil {
+		return err
+	}
 	if scripted(args) {
 		p.Mux = "none"
 	}
 	h := currentHost(home)
-	if err := ensureServer(p.Backend, p.Model, h.getenv, log, runStart, 60*time.Second); err != nil {
+	if err = ensureServer(p.Provider, p.Model, h.getenv, log, runStart, 60*time.Second); err != nil {
 		return err
 	}
 	pl, err := planLaunch(p, args, h)
@@ -274,6 +290,9 @@ func add(cfg *Config, path, home string, args []string, log io.Writer) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	fs.SetOutput(log)
 	label := fs.String("label", "", "")
+	provider := fs.String("provider", "", "")
+	model := fs.String("model", "", "")
+	mux := fs.String("mux", "", "")
 	aliases := fs.String("alias", "", "")
 	dir := fs.String("dir", "", "")
 	from := fs.String("from", "~/.claude", "")
@@ -286,13 +305,16 @@ func add(cfg *Config, path, home string, args []string, log io.Writer) error {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 
-	a := Account{Name: args[0], Label: *label, Dir: *dir}
+	if *provider == defaultProvider {
+		*provider = ""
+	}
+	a := Account{Name: args[0], Label: *label, Dir: *dir, Provider: *provider, Model: *model, Mux: *mux}
 	if err := cfg.Add(a); err != nil {
 		return err
 	}
 	if *aliases != "" {
 		for _, n := range strings.Split(*aliases, ",") {
-			if err := cfg.AddAlias(Alias{Name: n, Account: a.Name}); err != nil {
+			if err := cfg.AddAlias(Alias{Name: n, Profile: a.Name}); err != nil {
 				return err
 			}
 		}

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func modelsURL(b Backend) string {
+func modelsURL(b Provider) string {
 	base := strings.TrimSuffix(b.BaseURL, "/")
 	if b.API == "openai" {
 		return base + "/models"
@@ -20,7 +20,7 @@ func modelsURL(b Backend) string {
 }
 
 // listModels asks a backend's server which models it serves.
-func listModels(b Backend, getenv func(string) string) ([]string, error) {
+func listModels(b Provider, getenv func(string) string) ([]string, error) {
 	req, err := http.NewRequest(http.MethodGet, modelsURL(b), nil)
 	if err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func runStart(cmd []string) error {
 
 // ensureServer makes sure a backend's model server answers, starting it when
 // the backend says how, and that it serves the model.
-func ensureServer(b Backend, model string, getenv func(string) string, log io.Writer, start func([]string) error, wait time.Duration) error {
+func ensureServer(b Provider, model string, getenv func(string) string, log io.Writer, start func([]string) error, wait time.Duration) error {
 	if b.BaseURL == "" {
 		return nil
 	}
