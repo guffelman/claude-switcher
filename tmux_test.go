@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -27,18 +28,22 @@ func TestSessionOfWalksUpToThePane(t *testing.T) {
 
 func TestClaudePathPrefersTheTmuxWrapper(t *testing.T) {
 	dir := t.TempDir()
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
 	for _, name := range []string{"claude", "claude-tmux"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name+ext), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", dir)
 	t.Setenv("CLAUDE_SWITCHER_CLAUDE", "")
-	if p, err := claudePath(); err != nil || filepath.Base(p) != "claude-tmux" {
+	if p, err := claudePath(); err != nil || filepath.Base(p) != "claude-tmux"+ext {
 		t.Fatalf("claudePath = %q, %v", p, err)
 	}
-	os.Remove(filepath.Join(dir, "claude-tmux"))
-	if p, err := claudePath(); err != nil || filepath.Base(p) != "claude" {
+	os.Remove(filepath.Join(dir, "claude-tmux"+ext))
+	if p, err := claudePath(); err != nil || filepath.Base(p) != "claude"+ext {
 		t.Fatalf("without the wrapper claudePath = %q, %v", p, err)
 	}
 }
