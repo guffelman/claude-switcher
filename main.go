@@ -1,35 +1,51 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
+	"time"
 )
 
 var version = "dev"
 
-const usage = `claude-switcher: run Claude Code under one of several accounts
+const usage = `claude-switcher: run Claude Code under one of several accounts, backends and multiplexers
 
 usage:
-  claude-switcher pick [claude args]     ask which account, then run claude
-  claude-switcher run <account> [args]   run claude as <account> (name, alias or number)
+  claude-switcher pick [claude args]     choose an account or alias, then run it
+  claude-switcher run [--mux m] [--backend b] [--model id] <account|alias> [claude args]
+                                          run without the menu; the flags override the alias for this launch
+  claude-switcher alias                  list aliases
+  claude-switcher alias add <name> [--account a] [--backend b] [--model id] [--mux m]
+  claude-switcher alias edit <name> [same flags]
+  claude-switcher alias remove <name>    in a terminal, add and edit ask for anything left out
+  claude-switcher status                 login state of every account and when it expires
+  claude-switcher login <account> [--console|--sso|--email e]
+  claude-switcher logout <account>
+  claude-switcher backends               list backends (claude, omlx, openclaude and any in the config)
   claude-switcher add <name> [flags]     add an account and set up its config dir
       --label <text>     shown in the menu, e.g. an email address
-      --alias <a,b>      short names; each also gets an <alias>claude command
+      --alias <a,b>      short names for the account
       --dir <path>       config dir (default ~/.claude-<name>; ~/.claude is the standard one)
       --from <path>      config to share from (default ~/.claude)
       --no-share         don't link shared config into the new dir
       --no-projects      share config but keep this account's session history separate
   claude-switcher share <name> [--from <path>] [--no-projects]
                                           link shared config into an existing account again
-  claude-switcher remove <account>       forget an account (its dir is kept)
+  claude-switcher remove <account>       forget an account and its aliases (its dir is kept)
   claude-switcher list                   show accounts
   claude-switcher sessions [command]     list, summarize, open, move, merge and delete sessions
                                           on every account and configured machine (sessions help)
   claude-switcher init <shell>           shell setup: zsh, bash, sh, fish, powershell
   claude-switcher version
+
+Every account and alias also gets a <name>claude command, written next to this binary
+(or to "shimDir" in the config). Multiplexers: tmux, zellij, screen, none; the config's
+"mux" sets the default and CLAUDE_SWITCHER_MUX overrides it for one launch.
 
 Accounts are stored in %s
 `
@@ -61,20 +77,31 @@ func run(args []string, out, log io.Writer) error {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "pick":
-		a, err := choose(cfg, rest, isTerminal(os.Stdin) && isTerminal(os.Stdout), os.Stdin, os.Stderr)
-		if err != nil {
-			return err
-		}
-		return start(a, rest, home)
+		return pickAndStart(cfg, path, home, rest, log)
 	case "run":
-		if len(rest) == 0 {
-			return fmt.Errorf("run needs an account")
-		}
-		a, err := cfg.Resolve(rest[0])
+		o, rest, err := parseOverrides(rest, log)
 		if err != nil {
 			return err
 		}
-		return start(a, rest[1:], home)
+		if len(rest) == 0 {
+			return fmt.Errorf("run needs an account or alias")
+		}
+		p, err := cfg.Profile(rest[0])
+		if err != nil {
+			return err
+		}
+		if p, err = o.apply(cfg, p); err != nil {
+			return err
+		}
+		return start(p, rest[1:], home, log)
+	case "alias", "aliases":
+		return aliasCmd(cfg, path, home, rest, out, log)
+	case "status", "logins":
+		return statusCmd(cfg, home, out)
+	case "login", "logout":
+		return authCmd(cfg, home, cmd, rest)
+	case "backends":
+		return backendsCmd(cfg, out)
 	case "add":
 		return add(cfg, path, home, rest, log)
 	case "share":
@@ -86,10 +113,10 @@ func run(args []string, out, log io.Writer) error {
 		if err := cfg.Remove(rest[0]); err != nil {
 			return err
 		}
-		return cfg.Save(path)
+		return saveConfig(cfg, path, home, log)
 	case "list":
 		for i, a := range cfg.Accounts {
-			fmt.Fprintf(out, "%d) %-14s %-32s %-20s %s\n", i+1, a.Name, a.Label, strings.Join(a.Aliases, " "), a.ConfigDir(home))
+			fmt.Fprintf(out, "%d) %-14s %-32s %-20s %s\n", i+1, a.Name, a.Label, strings.Join(cfg.aliasesOf(a.Name), " "), a.ConfigDir(home))
 		}
 		return nil
 	case "sessions":
@@ -115,6 +142,7 @@ func run(args []string, out, log io.Writer) error {
 		if err != nil {
 			return err
 		}
+		syncShims(cfg.shimDir(home, exe), exe, cfg.Names())
 		_, err = io.WriteString(out, s)
 		return err
 	case "version", "--version":
@@ -127,16 +155,87 @@ func run(args []string, out, log io.Writer) error {
 	return fmt.Errorf("unknown command %q; try claude-switcher help", cmd)
 }
 
-func start(a *Account, args []string, home string) error {
-	path, err := claudePath()
+// saveConfig writes the config and brings the <name>claude commands in line with it.
+func saveConfig(cfg *Config, path, home string, log io.Writer) error {
+	if err := cfg.Save(path); err != nil {
+		return err
+	}
+	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	env := os.Environ()
-	if a != nil {
-		env = envFor(*a, env, home)
+	dir := cfg.shimDir(home, exe)
+	r, err := syncShims(dir, exe, cfg.Names())
+	reportShims(r, dir, log)
+	if err != nil {
+		return fmt.Errorf("updating commands in %s: %w", dir, err)
 	}
-	return launch(path, args, env)
+	return nil
+}
+
+// envProfile runs Claude with the environment as it is: no menu was shown.
+func (c *Config) envProfile() Profile {
+	b, _ := c.Backend(defaultBackend)
+	return Profile{Backend: b, Mux: cmp.Or(c.Mux, "none")}
+}
+
+func (c *Config) accountProfile(a Account) Profile {
+	if p, err := c.Profile(a.Name); err == nil {
+		return p
+	}
+	p := c.envProfile()
+	p.Name, p.Account = a.Name, &a
+	return p
+}
+
+// start checks the backend's server, then runs the profile. One-shot commands
+// such as -p never go into a multiplexer.
+func start(p Profile, args []string, home string, log io.Writer) error {
+	if m := os.Getenv("CLAUDE_SWITCHER_MUX"); m != "" && !p.MuxSet {
+		if !slices.Contains(muxes, m) {
+			return fmt.Errorf("CLAUDE_SWITCHER_MUX=%s: use one of %s", m, strings.Join(muxes, ", "))
+		}
+		p.Mux = m
+	}
+	if scripted(args) {
+		p.Mux = "none"
+	}
+	h := currentHost(home)
+	if err := ensureServer(p.Backend, p.Model, h.getenv, log, runStart, 60*time.Second); err != nil {
+		return err
+	}
+	pl, err := planLaunch(p, args, h)
+	if err != nil {
+		return err
+	}
+	if pl.Warn != "" {
+		fmt.Fprintln(log, "claude-switcher:", pl.Warn)
+	}
+	return execPlan(pl)
+}
+
+// execPlan replaces this process with the plan, or for zellij runs it as a
+// child so its layout file can be removed afterwards.
+func execPlan(pl plan) error {
+	if pl.Layout == "" {
+		return launch(pl.Path, pl.Args, pl.Env)
+	}
+	f, err := os.CreateTemp("", "claude-switcher-*.kdl")
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(pl.Layout)
+	f.Close()
+	code := 0
+	if err == nil {
+		code, err = runChild(pl.Path, append(pl.Args, f.Name()), pl.Env)
+	}
+	os.Remove(f.Name())
+	if err != nil {
+		return err
+	}
+	os.Exit(code)
+	return nil
 }
 
 func add(cfg *Config, path, home string, args []string, log io.Writer) error {
@@ -159,11 +258,15 @@ func add(cfg *Config, path, home string, args []string, log io.Writer) error {
 	}
 
 	a := Account{Name: args[0], Label: *label, Dir: *dir}
-	if *aliases != "" {
-		a.Aliases = strings.Split(*aliases, ",")
-	}
 	if err := cfg.Add(a); err != nil {
 		return err
+	}
+	if *aliases != "" {
+		for _, n := range strings.Split(*aliases, ",") {
+			if err := cfg.AddAlias(Alias{Name: n, Account: a.Name}); err != nil {
+				return err
+			}
+		}
 	}
 	cdir := a.ConfigDir(home)
 	if !*noShare && !samePath(cdir, standardDir(home)) {
@@ -172,10 +275,10 @@ func add(cfg *Config, path, home string, args []string, log io.Writer) error {
 			return err
 		}
 	}
-	if err := cfg.Save(path); err != nil {
+	if err := saveConfig(cfg, path, home, log); err != nil {
 		return err
 	}
-	fmt.Fprintf(log, "added %s (%s)\nlog in with:  claude-switcher run %s, then /login\n", a.Name, cdir, a.Name)
+	fmt.Fprintf(log, "added %s (%s)\nlog in with:  claude-switcher login %s\n", a.Name, cdir, a.Name)
 	return nil
 }
 

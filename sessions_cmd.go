@@ -544,7 +544,7 @@ func (e *engine) open(ctx context.Context, s sessions.Session, account string) e
 	if err := os.Chdir(s.Cwd); err != nil {
 		return fmt.Errorf("the session's directory is gone (%w); file it elsewhere with: claude-switcher sessions mv %s <dir>", err, s.ID[:8])
 	}
-	return start(&a, []string{"--resume", s.ID}, e.home)
+	return start(e.cfg.accountProfile(a), []string{"--resume", s.ID}, e.home, os.Stderr)
 }
 
 // openWindow resumes a session in a new Ghostty window, leaving this terminal alone.
@@ -616,7 +616,7 @@ func (e *engine) merge(ctx context.Context, list []sessions.Session, account, di
 		return err
 	}
 	prompt := "Read " + seed + ": it holds the summaries and endings of earlier sessions I'm continuing. Then give me a two-line recap of the combined state and wait for my next instruction."
-	return start(&a, []string{prompt}, e.home)
+	return start(e.cfg.accountProfile(a), []string{prompt}, e.home, os.Stderr)
 }
 
 // writeSeed keeps merge context out of argv, where other local users could

@@ -37,7 +37,7 @@ claude-switcher add work --label me@company.example --alias w
 `add` creates `~/.claude-work`, links your shared config into it from `~/.claude` and copies over your MCP servers (but not your login). Then sign in once:
 
 ```
-claude-switcher run work      # then /login inside Claude
+claude-switcher login work
 ```
 
 Hook it into your shell so `claude` shows the menu and the shortcuts exist:
@@ -49,21 +49,69 @@ Hook it into your shell so `claude` shows the menu and the shortcuts exist:
 | fish | `~/.config/fish/config.fish`: `claude-switcher init fish \| source` |
 | PowerShell | `$PROFILE`: `claude-switcher init powershell \| Out-String \| Invoke-Expression` |
 
-Open a new shell after adding or removing accounts so the shortcuts update.
+Every account and alias also gets a `<name>claude` command, written as a small script next to the `claude-switcher` binary (set `"shimDir"` in the config to put them elsewhere). They appear and disappear as you add and remove aliases, with no new shell needed. A file of the same name that claude-switcher did not write is left alone.
 
 ## Use
 
 | Command | Does |
 | --- | --- |
-| `claude [args]` | menu, then Claude as that account |
+| `claude [args]` | menu, then Claude as that account or alias |
 | `workclaude [args]`, `wclaude [args]` | Claude as `work`, no menu (one per name and alias) |
-| `claude-switcher run <account> [args]` | same, by name, alias or menu number |
+| `claude-switcher run [--mux m] [--backend b] [--model id] <name> [args]` | same, by name, alias or menu number; the flags override the alias for this launch |
+| `claude-switcher alias [add\|edit\|remove] <name>` | manage aliases (below); with no arguments, list them |
+| `claude-switcher status` | every account's login, plan and when the login expires |
+| `claude-switcher login <account>`, `logout <account>` | sign an account in or out (`claude auth login` as that account; `--console`, `--sso` and `--email` pass through) |
+| `claude-switcher backends` | the programs and model servers aliases can use |
 | `claude-switcher list` | accounts and their config dirs |
 | `claude-switcher share <account>` | link shared config into an account again, e.g. after adding a skills dir |
 | `claude-switcher remove <account>` | forget an account; its dir is kept |
 | `claude-switcher sessions` | browse, summarize and manage sessions (below) |
 
+The menu lists every account and alias with its login state, how long until the login expires, its backend and its multiplexer. Type to filter (a name, alias, menu number or email), `enter` to launch, `tab` to change the multiplexer for this launch, `ctrl+l` / `ctrl+o` to log the account in or out, `ctrl+e` to edit an alias and `ctrl+r` to check logins again.
+
 The menu is skipped when `CLAUDE_CONFIG_DIR` is already set, when stdin or stdout is not a terminal, and for one-shot flags (`-p`, `--print`, `--version`, `--help`), so scripts and pipes keep working. In those cases Claude runs with your environment unchanged.
+
+## Aliases
+
+An alias is a launch profile: an account plus, optionally, a backend, a model and a multiplexer.
+
+```
+claude-switcher alias add w --account work
+claude-switcher alias add wopus --account work --model opus
+claude-switcher alias add tiel --account personal --backend omlx --model Tiel-Coder-35B --mux none
+claude-switcher alias edit tiel --mux tmux
+claude-switcher alias remove wopus
+claude-switcher alias
+```
+
+In a terminal, `add` and `edit` ask for anything you leave out: pick the account, backend, model (listed from the backend's server) and multiplexer from filterable lists. An empty value (`--model ""`) clears a field. Adding a name that exists, or editing or removing one that does not, is an error that names the closest match.
+
+## Backends
+
+| Backend | Runs | Notes |
+| --- | --- | --- |
+| `claude` (default) | Claude Code | the account's own login |
+| `omlx` | Claude Code against a local oMLX server at `http://127.0.0.1:8000` | starts oMLX when it is not running, and checks that it serves the model |
+| `openclaude` | [OpenClaude](https://github.com/Gitlawb/openclaude), if installed | uses its own `/provider` setup unless the backend sets `baseURL` |
+
+Add your own, or replace a built-in, in the config's `backends` list:
+
+```json
+"backends": [
+  {"name": "omlx", "command": "claude", "api": "anthropic", "baseURL": "http://127.0.0.1:8000",
+   "model": "Tiel-Coder-35B", "context": 131072, "args": ["--dangerously-skip-permissions"],
+   "start": ["/Applications/oMLX.app/Contents/MacOS/omlx-cli", "start"]},
+  {"name": "lmstudio", "command": "openclaude", "api": "openai", "baseURL": "http://localhost:1234/v1"}
+]
+```
+
+`api: anthropic` points Claude Code at an Anthropic-compatible server (`ANTHROPIC_BASE_URL`, every model slot set to the profile's model, nonessential traffic off, `context` as the compaction window). `api: openai` sets the `OPENAI_*` variables OpenClaude reads. `apiKeyEnv` names a variable holding the server's key; without one a local server gets the placeholder `local`, and a real `ANTHROPIC_API_KEY` is never sent to it. `env` adds variables, `args` goes before your own arguments, and `configVar` names the variable that receives the account's config dir (Claude Code's `CLAUDE_CONFIG_DIR` by default; none for other programs).
+
+## Multiplexers
+
+`"mux"` in the config sets the default: `tmux`, `zellij`, `screen` or `none` (the default). An alias can set its own, `tab` in the menu changes it for one launch, and `CLAUDE_SWITCHER_MUX` or `run --mux` overrides both. claude-switcher never installs one: if the chosen multiplexer is missing, inside a session of the same multiplexer, without a terminal, or for one-shot flags such as `-p`, Claude runs directly.
+
+Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another account's `CLAUDE_CONFIG_DIR`).
 
 ## What is shared
 

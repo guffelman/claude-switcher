@@ -46,10 +46,8 @@ func initScript(shell string, cfg *Config, exe string) (string, error) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, sh.wrapper, exe)
-	for _, a := range cfg.Accounts {
-		for _, n := range append([]string{a.Name}, a.Aliases...) {
-			fmt.Fprintf(&b, sh.command, n+"claude", exe, a.Name)
-		}
+	for _, n := range cfg.Names() {
+		fmt.Fprintf(&b, sh.command, n+"claude", exe, n)
 	}
 	return b.String(), nil
 }

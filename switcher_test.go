@@ -14,10 +14,13 @@ import (
 )
 
 func testConfig() *Config {
-	return &Config{Accounts: []Account{
-		{Name: "work", Label: "me@work.example", Aliases: []string{"w"}},
-		{Name: "personal", Dir: "~/.claude", Aliases: []string{"p", "home"}},
-	}}
+	return &Config{
+		Accounts: []Account{
+			{Name: "work", Label: "me@work.example"},
+			{Name: "personal", Dir: "~/.claude"},
+		},
+		Aliases: []Alias{{Name: "w", Account: "work"}, {Name: "p", Account: "personal"}, {Name: "home", Account: "personal"}},
+	}
 }
 
 func TestResolve(t *testing.T) {
@@ -40,14 +43,12 @@ func TestAddValidates(t *testing.T) {
 	cfg := testConfig()
 	bad := []Account{
 		{Name: "Work2"},
-		{Name: "new", Aliases: []string{"w"}},
+		{Name: "w"},
 		{Name: "home"},
 		{Name: "-x"},
-		{Name: "ok", Aliases: []string{"bad alias"}},
 		{Name: "2"},
 		{Name: "9lives"},
 		{Name: "my-work"},
-		{Name: "dup", Aliases: []string{"dup"}},
 		{Name: "rel", Dir: "rel-dir"},
 	}
 	for _, a := range bad {
@@ -55,9 +56,10 @@ func TestAddValidates(t *testing.T) {
 			t.Errorf("Add(%+v) should fail", a)
 		}
 	}
-	if err := cfg.Add(Account{Name: "side", Aliases: []string{"s"}}); err != nil {
+	if err := cfg.Add(Account{Name: "side"}); err != nil {
 		t.Fatal(err)
 	}
+	must(t, cfg.AddAlias(Alias{Name: "s", Account: "side"}))
 	if a, _ := cfg.Resolve("s"); a == nil || a.Name != "side" {
 		t.Fatal("added account not resolvable")
 	}
@@ -73,7 +75,7 @@ func TestConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := LoadConfig(path)
-	if err != nil || len(got.Accounts) != 2 || got.Accounts[1].Aliases[1] != "home" {
+	if err != nil || len(got.Accounts) != 2 || len(got.Aliases) != 3 || got.Aliases[2] != (Alias{Name: "home", Account: "personal"}) {
 		t.Fatalf("round trip lost data: %+v %v", got, err)
 	}
 }
@@ -115,39 +117,27 @@ func TestEnvFor(t *testing.T) {
 	}
 }
 
-func TestChoose(t *testing.T) {
+func TestSkipMenu(t *testing.T) {
 	cfg := testConfig()
-	var out bytes.Buffer
 	t.Setenv(configVar, "")
 	os.Unsetenv(configVar)
-
-	a, err := choose(cfg, nil, true, strings.NewReader("home\n"), &out)
-	if err != nil || a == nil || a.Name != "personal" {
-		t.Fatalf("interactive pick: %v %v", a, err)
+	if skipMenu(cfg, nil, true) {
+		t.Error("an interactive plain launch should show the menu")
 	}
-	if !strings.Contains(out.String(), "1) work") || !strings.Contains(out.String(), "me@work.example") {
-		t.Errorf("menu missing entries:\n%s", out.String())
-	}
-
 	for _, args := range [][]string{{"--version"}, {"-p", "hi"}, {"mcp", "list", "--help"}} {
-		out.Reset()
-		a, err = choose(cfg, args, true, strings.NewReader(""), &out)
-		if a != nil || err != nil || out.Len() != 0 {
-			t.Errorf("args %v should skip the menu, got %v %v %q", args, a, err, out.String())
+		if !skipMenu(cfg, args, true) {
+			t.Errorf("args %v should skip the menu", args)
 		}
 	}
-	a, err = choose(cfg, nil, false, strings.NewReader(""), &out)
-	if a != nil || err != nil {
-		t.Errorf("non-interactive should skip the menu")
+	if !skipMenu(cfg, nil, false) {
+		t.Error("non-interactive should skip the menu")
 	}
-	if _, err = choose(cfg, nil, true, strings.NewReader("zzz\n"), &out); err == nil {
-		t.Error("unknown choice should fail")
+	if !skipMenu(&Config{}, nil, true) {
+		t.Error("nothing to choose should skip the menu")
 	}
 	t.Setenv(configVar, "/somewhere/.claude-work")
-	out.Reset()
-	a, err = choose(cfg, nil, true, strings.NewReader("home\n"), &out)
-	if a != nil || err != nil || out.Len() != 0 {
-		t.Errorf("an account already set in the environment should skip the menu, got %v %v %q", a, err, out.String())
+	if !skipMenu(cfg, nil, true) {
+		t.Error("an account already set in the environment should skip the menu")
 	}
 }
 
@@ -212,7 +202,7 @@ func TestInitScripts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"workclaude", "wclaude", "homeclaude", "pick", "run work", "/opt/bin/claude-switcher"} {
+		for _, want := range []string{"workclaude", "wclaude", "homeclaude", "pick", "run work", "run home", "/opt/bin/claude-switcher"} {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s init missing %q:\n%s", sh, want, s)
 			}
