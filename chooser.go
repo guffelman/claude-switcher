@@ -1,12 +1,17 @@
 package main
 
 import (
+	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/lipgloss/table"
 )
 
 // option is one choice in a chooser. Value "" is a real choice (such as "default"), so labels are shown, not values.
@@ -117,6 +122,33 @@ func (c *chooser) view(height int) string {
 		}
 	}
 	return b.String()
+}
+
+var (
+	titleBar  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("12"))
+	keyStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("12")).Bold(true)
+	detailBox = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8")).Padding(0, 1)
+)
+
+// printTable draws a bordered table in a terminal and aligned plain text anywhere else, so scripts can parse it.
+func printTable(out io.Writer, headers []string, rows [][]string) error {
+	if f, ok := out.(*os.File); ok && isTerminal(f) {
+		t := table.New().Border(lipgloss.RoundedBorder()).BorderStyle(dim).Headers(headers...).Rows(rows...).
+			StyleFunc(func(row, col int) lipgloss.Style {
+				if row == table.HeaderRow {
+					return section.Padding(0, 1)
+				}
+				return lipgloss.NewStyle().Padding(0, 1)
+			})
+		_, err := fmt.Fprintln(out, t.Render())
+		return err
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, strings.Join(headers, "\t"))
+	for _, r := range rows {
+		fmt.Fprintln(tw, strings.Join(r, "\t"))
+	}
+	return tw.Flush()
 }
 
 func levelStyle(lvl int) lipgloss.Style {

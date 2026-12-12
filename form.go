@@ -16,6 +16,7 @@ const (
 	stepBackend
 	stepModel
 	stepMux
+	stepSafe
 	stepConfirm
 )
 
@@ -109,8 +110,32 @@ func (m *aliasModel) enter(step int) tea.Cmd {
 			opts = append(opts, option{value: x, label: x, note: note, dim: note != "" && x != "none"})
 		}
 		m.ch = newChooser("Multiplexer", opts, m.alias.Mux, false)
+	case stepSafe:
+		cur := "skip"
+		if m.alias.Safe {
+			cur = "safe"
+		}
+		m.ch = newChooser("Permission prompts", []option{
+			{value: "skip", label: "skip prompts", note: "the backend's default: Claude acts without asking"},
+			{value: "safe", label: "safe", note: "Claude asks before edits and commands"},
+		}, cur, false)
 	}
 	return nil
+}
+
+func (m *aliasModel) promptsText() string {
+	switch {
+	case !m.skipsPrompts():
+		return "asks"
+	case m.alias.Safe:
+		return good.Render("safe")
+	}
+	return working.Render("skipped")
+}
+
+func (m *aliasModel) skipsPrompts() bool {
+	b, _ := m.cfg.Backend(m.alias.Backend)
+	return b.SkipPermissions
 }
 
 func fetchModels(b Backend) tea.Msg {
@@ -164,7 +189,11 @@ func (m *aliasModel) update(msg tea.Msg) tea.Cmd {
 			if m.step == stepAccount {
 				return tea.Quit
 			}
-			return m.enter(m.step - 1)
+			back := m.step - 1
+			if back == stepSafe && !m.skipsPrompts() {
+				back = stepMux
+			}
+			return m.enter(back)
 		}
 		if m.step == stepConfirm {
 			if msg.String() == "enter" {
@@ -195,8 +224,13 @@ func (m *aliasModel) update(msg tea.Msg) tea.Cmd {
 			m.alias.Model = v
 		case stepMux:
 			m.alias.Mux = v
-		}
-		if m.step == stepMux {
+			if !m.skipsPrompts() {
+				m.alias.Safe = false
+				m.step = stepConfirm
+				return nil
+			}
+		case stepSafe:
+			m.alias.Safe = v == "safe"
 			m.step = stepConfirm
 			return nil
 		}
@@ -214,7 +248,7 @@ func (m *aliasModel) View() string {
 		verb = "New"
 	}
 	var b strings.Builder
-	b.WriteString(accent.Render(verb+" alias "+m.alias.Name) + dim.Render("  ·  "+orDash(describe(m.alias))) + "\n\n")
+	b.WriteString(titleBar.Render(" "+verb+" alias "+m.alias.Name+" ") + "  " + dim.Render(orDash(describe(m.alias))) + "\n\n")
 	switch {
 	case m.step == stepConfirm:
 		b.WriteString(fields(
@@ -222,8 +256,9 @@ func (m *aliasModel) View() string {
 			"backend", cmp.Or(m.alias.Backend, defaultBackend),
 			"model", cmp.Or(m.alias.Model, "(default)"),
 			"mux", cmp.Or(m.alias.Mux, "(default)"),
+			"prompts", m.promptsText(),
 			"command", m.alias.Name+"claude",
-		) + "\n\n" + dim.Render("enter save · esc back · ctrl+c cancel") + "\n")
+		) + "\n\n" + keyHints(200, "enter", "save", "esc", "back", "ctrl+c", "cancel") + "\n")
 	case m.loading != "":
 		b.WriteString(working.Render(m.loading) + "\n")
 	default:
@@ -231,7 +266,7 @@ func (m *aliasModel) View() string {
 			b.WriteString(working.Render(m.note) + "\n")
 		}
 		b.WriteString(m.ch.view(12))
-		b.WriteString("\n" + dim.Render("enter choose · esc back · ctrl+c cancel") + "\n")
+		b.WriteString("\n" + keyHints(200, "enter", "choose", "↑↓", "move", "esc", "back", "ctrl+c", "cancel") + "\n")
 	}
 	return b.String()
 }

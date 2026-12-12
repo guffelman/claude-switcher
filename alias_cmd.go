@@ -8,8 +8,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 )
 
@@ -26,6 +26,7 @@ func (c *Config) aliasesOf(account string) []string {
 // overrides are run's per-launch flags.
 type overrides struct {
 	mux, backend, model *string
+	safe                bool
 }
 
 func parseOverrides(args []string, log io.Writer) (overrides, []string, error) {
@@ -35,6 +36,7 @@ func parseOverrides(args []string, log io.Writer) (overrides, []string, error) {
 	fs.Func("mux", "", func(v string) error { o.mux = &v; return nil })
 	fs.Func("backend", "", func(v string) error { o.backend = &v; return nil })
 	fs.Func("model", "", func(v string) error { o.model = &v; return nil })
+	fs.BoolVar(&o.safe, "safe", false, "")
 	if err := fs.Parse(args); err != nil {
 		return o, nil, err
 	}
@@ -52,6 +54,7 @@ func (o overrides) apply(cfg *Config, p Profile) (Profile, error) {
 	if o.model != nil {
 		p.Model = *o.model
 	}
+	p.Safe = p.Safe || o.safe
 	if o.mux != nil {
 		if !slices.Contains(muxes, *o.mux) {
 			return p, fmt.Errorf("mux %q: use one of %s", *o.mux, strings.Join(muxes, ", "))
@@ -114,6 +117,13 @@ func parseAliasFlags(args []string, log io.Writer) (string, map[string]string, e
 	for _, f := range []string{"account", "backend", "model", "mux"} {
 		fs.Func(f, "", func(v string) error { fields[f] = v; return nil })
 	}
+	fs.BoolFunc("safe", "", func(v string) error {
+		if _, err := strconv.ParseBool(v); err != nil {
+			return fmt.Errorf("--safe takes true or false")
+		}
+		fields["safe"] = v
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return "", nil, err
 	}
@@ -195,6 +205,8 @@ func setFields(a *Alias, fields map[string]string) {
 			a.Model = v
 		case "mux":
 			a.Mux = v
+		case "safe":
+			a.Safe, _ = strconv.ParseBool(v)
 		}
 	}
 }
@@ -204,21 +216,27 @@ func printAliases(cfg *Config, out io.Writer) error {
 		fmt.Fprintln(out, "no aliases yet; add one with: claude-switcher alias add <name>")
 		return nil
 	}
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ALIAS\tACCOUNT\tBACKEND\tMODEL\tMUX\tCOMMAND")
+	var rows [][]string
 	for _, a := range cfg.Aliases {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", a.Name, orDash(a.Account), cmp.Or(a.Backend, defaultBackend), orDash(a.Model),
-			cmp.Or(a.Mux, "default ("+cmp.Or(cfg.Mux, "none")+")"), a.Name+"claude")
+		b, _ := cfg.Backend(a.Backend)
+		perms := "-"
+		if b.SkipPermissions {
+			perms = working.Render("skipped")
+			if a.Safe {
+				perms = good.Render("safe")
+			}
+		}
+		rows = append(rows, []string{accent.Render(a.Name), orDash(a.Account), b.Name, orDash(shortModel(a.Model)),
+			cmp.Or(a.Mux, dim.Render("default ("+cmp.Or(cfg.Mux, "none")+")")), perms, a.Name + "claude"})
 	}
-	return tw.Flush()
+	return printTable(out, []string{"ALIAS", "ACCOUNT", "BACKEND", "MODEL", "MUX", "PROMPTS", "COMMAND"}, rows)
 }
 
 func statusCmd(cfg *Config, home string, out io.Writer) error {
 	logins := fetchLogins(cfg, home)
 	saveLogins(loginsPath(), logins)
 	now := time.Now()
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ACCOUNT\tEMAIL\tPLAN\tLOGIN\tEXPIRES")
+	var rows [][]string
 	for _, a := range cfg.Accounts {
 		l := logins[a.Name]
 		state, lvl := l.State(now)
@@ -226,9 +244,9 @@ func statusCmd(cfg *Config, home string, out io.Writer) error {
 		if l.ExpiresAt != nil {
 			exp = l.ExpiresAt.Local().Format("Mon Jan 2 15:04")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", a.Name, orDash(cmp.Or(l.Email, a.Label)), orDash(l.Plan()), levelStyle(lvl).Render(state), exp)
+		rows = append(rows, []string{accent.Render(a.Name), orDash(cmp.Or(l.Email, a.Label)), orDash(l.Plan()), levelStyle(lvl).Render("● " + state), exp})
 	}
-	return tw.Flush()
+	return printTable(out, []string{"ACCOUNT", "EMAIL", "PLAN", "LOGIN", "EXPIRES"}, rows)
 }
 
 func authCmd(cfg *Config, home, verb string, args []string) error {
@@ -255,10 +273,13 @@ func authCmd(cfg *Config, home, verb string, args []string) error {
 }
 
 func backendsCmd(cfg *Config, out io.Writer) error {
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "BACKEND\tCOMMAND\tAPI\tURL\tMODEL")
+	var rows [][]string
 	for _, b := range cfg.AllBackends() {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", b.Name, cmp.Or(b.Command, "claude"), orDash(b.API), orDash(b.BaseURL), orDash(b.Model))
+		perms := "asks"
+		if b.SkipPermissions {
+			perms = working.Render("skipped")
+		}
+		rows = append(rows, []string{accent.Render(b.Name), cmp.Or(b.Command, "claude"), orDash(b.API), orDash(b.BaseURL), orDash(shortModel(b.Model)), perms})
 	}
-	return tw.Flush()
+	return printTable(out, []string{"BACKEND", "COMMAND", "API", "URL", "MODEL", "PROMPTS"}, rows)
 }

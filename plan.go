@@ -20,12 +20,13 @@ type host struct {
 	environ []string
 	look    func(string) (string, error)
 	term    bool
-	// tmuxGlobal lists the running tmux server's global environment as `show-environment -g` prints it.
-	tmuxGlobal func() []string
+	// exe is this binary, which starts tmux panes so their environment stays off the command line.
+	exe string
 }
 
 func currentHost(home string) host {
 	cwd, _ := os.Getwd()
+	exe, _ := os.Executable()
 	return host{
 		home:    home,
 		cwd:     cwd,
@@ -33,13 +34,7 @@ func currentHost(home string) host {
 		environ: os.Environ(),
 		look:    exec.LookPath,
 		term:    isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		tmuxGlobal: func() []string {
-			out, err := exec.Command("tmux", "show-environment", "-g").Output()
-			if err != nil {
-				return nil
-			}
-			return strings.Split(strings.TrimSpace(string(out)), "\n")
-		},
+		exe:     exe,
 	}
 }
 
@@ -60,7 +55,12 @@ type plan struct {
 	Env    []string
 	Layout string
 	Warn   string
+	// EnvFile asks the runner to write Env to a private file and put its path where envFileArg stands.
+	EnvFile bool
 }
+
+// envFileArg is replaced by the env file's path when the plan runs.
+const envFileArg = "\x00envfile"
 
 var anthropicModelVars = []string{"ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"}
 
@@ -78,6 +78,9 @@ func planLaunch(p Profile, args []string, h host) (plan, error) {
 	}
 	env := profileEnv(p, h)
 	pre := slices.Clone(b.Args)
+	if b.SkipPermissions && !p.Safe {
+		pre = append(pre, "--dangerously-skip-permissions")
+	}
 	if b.API == "" && p.Model != "" && command == "claude" {
 		pre = append(pre, "--model", p.Model)
 	}
@@ -200,7 +203,7 @@ func wrapMux(pl plan, mux string, h host) plan {
 	name := sessionName(h.cwd, h.pid)
 	switch mux {
 	case "tmux":
-		return plan{Path: path, Args: tmuxArgs(pl, name, h), Env: pl.Env}
+		return plan{Path: path, Args: tmuxArgs(pl, name, h), Env: pl.Env, EnvFile: true}
 	case "screen":
 		return plan{Path: path, Args: append([]string{"-S", name, pl.Path}, pl.Args...), Env: pl.Env}
 	case "zellij":
@@ -209,39 +212,19 @@ func wrapMux(pl plan, mux string, h host) plan {
 	return pl
 }
 
-// tmuxArgs starts the session with exactly the plan's environment. A tmux
-// server started earlier carries its own global environment into new panes,
-// so whatever it has that the plan does not is unset in the pane.
+// tmuxArgs starts a session whose pane runs `claude-switcher pane-exec`: it
+// loads the launch environment from a private file, so no value appears on a
+// command line, and replaces the environment the tmux server would hand the
+// pane, which may carry another launch's variables.
 func tmuxArgs(pl plan, name string, h host) []string {
 	args := []string{
 		"start-server", ";",
 		"set-option", "-s", "extended-keys", "on", ";",
 		"set-option", "-s", "extended-keys-format", "csi-u", ";",
 		"set-option", "-s", "terminal-features[90]", "xterm*:extkeys", ";",
-		"new-session", "-s", name, "-c", h.cwd,
+		"new-session", "-s", name, "-c", strings.ReplaceAll(h.cwd, "#", "##"),
+		tmuxLiteral(h.exe), "pane-exec", envFileArg, tmuxLiteral(pl.Path),
 	}
-	have := map[string]bool{}
-	for _, kv := range pl.Env {
-		k, _, _ := strings.Cut(kv, "=")
-		if slices.Contains(muxSkip, k) {
-			continue
-		}
-		have[k] = true
-		args = append(args, "-e", kv)
-	}
-	var drop []string
-	if h.tmuxGlobal != nil {
-		for _, line := range h.tmuxGlobal() {
-			k, _, _ := strings.Cut(strings.TrimPrefix(line, "-"), "=")
-			if k != "" && !have[k] && !slices.Contains(muxSkip, k) {
-				drop = append(drop, "-u", k)
-			}
-		}
-	}
-	// env keeps the pane command more than one argument, so tmux never hands it to a shell.
-	args = append(args, "/usr/bin/env")
-	args = append(args, drop...)
-	args = append(args, tmuxLiteral(pl.Path))
 	for _, a := range pl.Args {
 		args = append(args, tmuxLiteral(a))
 	}
@@ -253,6 +236,22 @@ func tmuxArgs(pl plan, name string, h host) []string {
 		"bind-key", "C-a", "send-prefix", ";",
 		"set-option", "set-titles", "on", ";",
 		"set-option", "set-titles-string", "#{pane_title}")
+}
+
+// paneEnv is the saved launch environment with the multiplexer's own terminal variables on top.
+func paneEnv(saved, current []string) []string {
+	env := make([]string, 0, len(saved)+4)
+	for _, kv := range saved {
+		if k, _, _ := strings.Cut(kv, "="); !slices.Contains(muxSkip, k) {
+			env = append(env, kv)
+		}
+	}
+	for _, kv := range current {
+		if k, _, _ := strings.Cut(kv, "="); slices.Contains(muxSkip, k) {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 // tmuxLiteral keeps an argument that ends in ";" from being read as a tmux command separator.

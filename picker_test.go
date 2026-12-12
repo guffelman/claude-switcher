@@ -172,3 +172,53 @@ func TestFormIgnoresLateModelLists(t *testing.T) {
 		t.Errorf("the right model list was not applied: %+v", m.ch.opts)
 	}
 }
+
+func TestPickerSafeToggle(t *testing.T) {
+	cfg := testConfig()
+	cfg.Backends = []Backend{{Name: "omlx", Command: "claude", API: "anthropic", BaseURL: "http://x", Model: "m", SkipPermissions: true}}
+	cfg.Aliases = append(cfg.Aliases, Alias{Name: "local", Account: "work", Backend: "omlx"})
+	p := newPicker(cfg, "/h", nil, nil)
+	typeKeys(p, "local")
+	if !strings.Contains(p.View(), "no prompts") {
+		t.Errorf("a profile that skips prompts should say so:\n%s", p.View())
+	}
+	p.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if !strings.Contains(p.View(), "safe") {
+		t.Errorf("ctrl+s should mark the launch safe:\n%s", p.View())
+	}
+	typeKeys(p, "enter")
+	if !p.result.safe || p.result.name != "local" {
+		t.Errorf("result = %+v", p.result)
+	}
+
+	p = testPicker()
+	p.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if !strings.Contains(p.status, "already asks") {
+		t.Errorf("ctrl+s on a normal account: %q", p.status)
+	}
+}
+
+func TestFormAsksAboutPromptsOnlyWhenTheyAreSkipped(t *testing.T) {
+	cfg := testConfig()
+	cfg.Backends = []Backend{{Name: "omlx", Command: "claude", API: "anthropic", SkipPermissions: true}}
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+
+	m := &aliasModel{cfg: cfg, alias: Alias{Name: "x", Account: "work"}, isNew: true}
+	m.enter(stepMux)
+	m.Update(enter)
+	if m.step != stepConfirm {
+		t.Errorf("claude backend should skip the prompts step, at %d", m.step)
+	}
+
+	m = &aliasModel{cfg: cfg, alias: Alias{Name: "x", Account: "work", Backend: "omlx"}, isNew: true}
+	m.enter(stepMux)
+	m.Update(enter)
+	if m.step != stepSafe {
+		t.Fatalf("omlx should ask about prompts, at %d", m.step)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(enter)
+	if m.step != stepConfirm || !m.alias.Safe {
+		t.Errorf("choosing safe: step %d alias %+v", m.step, m.alias)
+	}
+}

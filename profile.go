@@ -14,23 +14,27 @@ type Alias struct {
 	Backend string `json:"backend,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Mux     string `json:"mux,omitempty"`
+	// Safe keeps Claude's permission prompts on a backend that skips them.
+	Safe bool `json:"safe,omitempty"`
 }
 
 // Backend is the program a profile runs and the model server it talks to.
 // API says how BaseURL and the model reach the program: "anthropic" sets the
 // ANTHROPIC_* variables Claude Code reads, "openai" the OPENAI_* ones openclaude reads.
 type Backend struct {
-	Name      string            `json:"name"`
-	Command   string            `json:"command,omitempty"`
-	API       string            `json:"api,omitempty"`
-	BaseURL   string            `json:"baseURL,omitempty"`
-	APIKeyEnv string            `json:"apiKeyEnv,omitempty"`
-	Model     string            `json:"model,omitempty"`
-	Context   int               `json:"context,omitempty"`
-	Start     []string          `json:"start,omitempty"`
-	ConfigVar string            `json:"configVar,omitempty"`
-	Args      []string          `json:"args,omitempty"`
-	Env       map[string]string `json:"env,omitempty"`
+	Name      string   `json:"name"`
+	Command   string   `json:"command,omitempty"`
+	API       string   `json:"api,omitempty"`
+	BaseURL   string   `json:"baseURL,omitempty"`
+	APIKeyEnv string   `json:"apiKeyEnv,omitempty"`
+	Model     string   `json:"model,omitempty"`
+	Context   int      `json:"context,omitempty"`
+	Start     []string `json:"start,omitempty"`
+	ConfigVar string   `json:"configVar,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	// SkipPermissions runs Claude Code without permission prompts unless the profile is safe.
+	SkipPermissions bool              `json:"skipPermissions,omitempty"`
+	Env             map[string]string `json:"env,omitempty"`
 }
 
 // Profile is what a launch resolves to.
@@ -40,6 +44,7 @@ type Profile struct {
 	Backend Backend
 	Model   string
 	Mux     string
+	Safe    bool
 	// MuxSet marks a multiplexer chosen for this launch, which outranks CLAUDE_SWITCHER_MUX.
 	MuxSet bool
 }
@@ -120,7 +125,7 @@ func (c *Config) Profile(choice string) (Profile, error) {
 		}
 		al = &Alias{Name: a.Name, Account: a.Name}
 	}
-	p := Profile{Name: al.Name, Model: al.Model, Mux: cmp.Or(al.Mux, c.Mux, "none")}
+	p := Profile{Name: al.Name, Model: al.Model, Mux: cmp.Or(al.Mux, c.Mux, "none"), Safe: al.Safe}
 	if al.Account != "" {
 		p.Account = c.account(al.Account)
 	}
@@ -246,6 +251,9 @@ func describe(a Alias) string {
 	}
 	if a.Mux != "" {
 		parts = append(parts, "mux "+a.Mux)
+	}
+	if a.Safe {
+		parts = append(parts, "safe")
 	}
 	return strings.Join(parts, ", ")
 }

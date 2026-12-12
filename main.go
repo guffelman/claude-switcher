@@ -121,6 +121,8 @@ func run(args []string, out, log io.Writer) error {
 		return nil
 	case "sessions":
 		return sessionsCmd(cfg, home, rest, out, log)
+	case "pane-exec":
+		return paneExec(rest)
 	case "rpc":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: rpc <encoded args>")
@@ -214,21 +216,34 @@ func start(p Profile, args []string, home string, log io.Writer) error {
 	return execPlan(pl)
 }
 
-// execPlan replaces this process with the plan, or for zellij runs it as a
-// child so its layout file can be removed afterwards.
+// execPlan replaces this process with the plan. A plan that needs a file (a
+// zellij layout, a tmux pane's environment) runs as a child instead, so the
+// file is removed however the run ends.
 func execPlan(pl plan) error {
-	if pl.Layout == "" {
+	content, args := "", pl.Args
+	switch {
+	case pl.Layout != "":
+		content = pl.Layout
+	case pl.EnvFile:
+		content = strings.Join(pl.Env, "\x00")
+	default:
 		return launch(pl.Path, pl.Args, pl.Env)
 	}
-	f, err := os.CreateTemp("", "claude-switcher-*.kdl")
+	f, err := os.CreateTemp("", "claude-switcher-*")
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(pl.Layout)
+	_, err = f.WriteString(content)
 	f.Close()
+	if pl.Layout != "" {
+		args = append(slices.Clone(args), f.Name())
+	} else {
+		args = slices.Clone(args)
+		args[slices.Index(args, envFileArg)] = f.Name()
+	}
 	code := 0
 	if err == nil {
-		code, err = runChild(pl.Path, append(pl.Args, f.Name()), pl.Env)
+		code, err = runChild(pl.Path, args, pl.Env)
 	}
 	os.Remove(f.Name())
 	if err != nil {
@@ -236,6 +251,20 @@ func execPlan(pl plan) error {
 	}
 	os.Exit(code)
 	return nil
+}
+
+// paneExec runs inside a new tmux pane: it takes the launch environment from
+// the file execPlan wrote, removes the file and becomes the command.
+func paneExec(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: pane-exec <env file> <command> [args]")
+	}
+	b, err := os.ReadFile(args[0])
+	os.Remove(args[0])
+	if err != nil {
+		return err
+	}
+	return launch(args[1], args[2:], paneEnv(strings.Split(string(b), "\x00"), os.Environ()))
 }
 
 func add(cfg *Config, path, home string, args []string, log io.Writer) error {

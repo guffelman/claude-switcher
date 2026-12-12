@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,7 @@ func testHost(env ...string) host {
 		pid:     42,
 		environ: env,
 		look:    fakeLook("claude", "openclaude", "tmux", "screen", "zellij"),
+		exe:     "/opt/claude-switcher",
 		term:    true,
 	}
 }
@@ -135,8 +137,11 @@ func TestPlanMux(t *testing.T) {
 	pl, err := planLaunch(p, []string{"a b"}, testHost("PATH=/bin"))
 	must(t, err)
 	joined := strings.Join(pl.Args, " ")
-	if pl.Path != "/bin/tmux" || !strings.Contains(joined, "new-session -s claude-my-project-42 -c /work/my project") || !slices.Contains(pl.Args, "a b") || !slices.Contains(pl.Args, "PATH=/bin") {
+	if pl.Path != "/bin/tmux" || !pl.EnvFile || !strings.Contains(joined, "new-session -s claude-my-project-42 -c /work/my project /opt/claude-switcher pane-exec") || !slices.Contains(pl.Args, "a b") {
 		t.Errorf("tmux plan: %s %q", pl.Path, pl.Args)
+	}
+	if slices.Contains(pl.Args, "PATH=/bin") || slices.Contains(pl.Args, "-e") {
+		t.Errorf("environment values must stay off the tmux command line: %q", pl.Args)
 	}
 
 	p.Mux = "screen"
@@ -201,22 +206,52 @@ func TestTmuxArgsAreLiteral(t *testing.T) {
 	cfg := testConfig()
 	p, _ := cfg.Profile("personal")
 	p.Mux = "tmux"
-	h := testHost("PATH=/bin")
-	h.tmuxGlobal = func() []string { return []string{"CLAUDE_CONFIG_DIR=/other", "PATH=/x", "-GONE", "TERM=xterm"} }
+	h := testHost()
+	h.cwd = "/w/#(touch pwned)"
 	pl, err := planLaunch(p, []string{"fix the bug;", ";"}, h)
 	must(t, err)
-	i := slices.Index(pl.Args, "/usr/bin/env")
-	if i < 0 {
-		t.Fatalf("pane command should go through env: %q", pl.Args)
+	if i := slices.Index(pl.Args, "-c"); pl.Args[i+1] != "/w/##(touch pwned)" {
+		t.Errorf("start directory must not be a tmux format: %q", pl.Args[i+1])
 	}
-	cmd := pl.Args[i:]
-	end := slices.Index(cmd, ";")
-	if end < 0 {
-		t.Fatalf("no separator after the pane command: %q", cmd)
+	i := slices.Index(pl.Args, "pane-exec")
+	end := i + slices.Index(pl.Args[i:], ";")
+	want := []string{"pane-exec", envFileArg, "/bin/claude", `fix the bug\;`, `\;`}
+	if !slices.Equal(pl.Args[i:end], want) {
+		t.Errorf("pane command = %q, want %q", pl.Args[i:end], want)
 	}
-	cmd = cmd[:end]
-	want := []string{"/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR", "-u", "GONE", "/bin/claude", `fix the bug\;`, `\;`}
-	if !slices.Equal(cmd, want) {
-		t.Errorf("pane command = %q, want %q", cmd, want)
+}
+
+func TestPaneEnv(t *testing.T) {
+	saved := []string{"CLAUDE_CONFIG_DIR=/a", "TERM=outer", "TOKEN=x=y"}
+	current := []string{"CLAUDE_CONFIG_DIR=/stale", "TERM=tmux-256color", "TMUX=/s,1,0", "STALE=1"}
+	got := paneEnv(saved, current)
+	want := []string{"CLAUDE_CONFIG_DIR=/a", "TOKEN=x=y", "TERM=tmux-256color", "TMUX=/s,1,0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("paneEnv = %q, want %q", got, want)
+	}
+}
+
+func TestSafeModeKeepsPermissionPrompts(t *testing.T) {
+	cfg := testConfig()
+	cfg.Backends = []Backend{{Name: "omlx", Command: "claude", API: "anthropic", BaseURL: "http://x", Model: "m", SkipPermissions: true}}
+	cfg.Aliases = append(cfg.Aliases,
+		Alias{Name: "local", Account: "work", Backend: "omlx"},
+		Alias{Name: "localsafe", Account: "work", Backend: "omlx", Safe: true})
+	for name, want := range map[string]bool{"local": true, "localsafe": false} {
+		p, err := cfg.Profile(name)
+		must(t, err)
+		pl, err := planLaunch(p, []string{"hi"}, testHost())
+		must(t, err)
+		if got := slices.Contains(pl.Args, "--dangerously-skip-permissions"); got != want {
+			t.Errorf("%s: skip permissions = %v, want %v (%q)", name, got, want, pl.Args)
+		}
+	}
+	p, _ := cfg.Profile("local")
+	o, rest, err := parseOverrides([]string{"--safe", "local", "x"}, &bytes.Buffer{})
+	must(t, err)
+	p, err = o.apply(cfg, p)
+	must(t, err)
+	if !p.Safe || !slices.Equal(rest, []string{"local", "x"}) {
+		t.Errorf("run --safe: %+v %v", p, rest)
 	}
 }
