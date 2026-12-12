@@ -33,9 +33,12 @@ usage:
   claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m]
   claude-switcher remove <profile>       forget a profile and its aliases (its dir is kept)
   claude-switcher alias                  list aliases
-  claude-switcher alias add <name> [--profile p] [--model id]
-  claude-switcher alias edit <name> [--profile p] [--model id]
+  claude-switcher alias add <name> [--profile p] [--model id] [-- options]
+  claude-switcher alias edit <name> [--profile p] [--model id] [-- options]
   claude-switcher alias remove <name>    in a terminal, add and edit ask for anything left out
+  claude-switcher model                  list model names
+  claude-switcher model add <name> <id>  a short name for a model id, usable anywhere a model is
+  claude-switcher model remove <name>
   claude-switcher status                 every profile's login and when it expires
   claude-switcher login <profile> [--console|--sso|--email e]
   claude-switcher logout <profile>
@@ -109,6 +112,8 @@ func run(args []string, out, log io.Writer) error {
 		return statusCmd(cfg, home, out)
 	case "login", "logout":
 		return authCmd(cfg, home, cmd, rest)
+	case "model", "models":
+		return modelCmd(cfg, path, home, rest, out, log)
 	case "providers", "backends":
 		return providersCmd(cfg, out)
 	case "edit":
@@ -210,8 +215,7 @@ func start(p Profile, args []string, home string, log io.Writer) error {
 		}
 		p.Mux = m
 	}
-	o, args := takeLaunchFlags(args)
-	p, err := o.apply(p)
+	p, args, err := p.withLaunchArgs(args)
 	if err != nil {
 		return err
 	}

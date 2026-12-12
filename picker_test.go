@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -230,5 +231,35 @@ func typeForm(m *formModel, keys ...string) {
 		for _, r := range k {
 			m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 		}
+	}
+}
+
+func TestAliasOptionsFromTheCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "accounts.json")
+	cfg := localConfig()
+	cfg.ShimDir = dir
+	var out, log bytes.Buffer
+	must(t, aliasCmd(cfg, path, "/h", []string{"add", "abl", "--profile", "local", "--", "--model", "huihui", "--safe"}, &out, &log))
+	if a := cfg.alias("abl"); !slices.Equal(a.Args, []string{"--model", "huihui", "--safe"}) {
+		t.Errorf("options = %q", a.Args)
+	}
+	out.Reset()
+	must(t, printAliases(cfg, &out))
+	if !strings.Contains(out.String(), "--model huihui --safe") {
+		t.Errorf("list should show options:\n%s", out.String())
+	}
+	must(t, aliasCmd(cfg, path, "/h", []string{"edit", "abl", "--"}, &out, &log))
+	if a := cfg.alias("abl"); len(a.Args) != 0 || a.Profile != "local" {
+		t.Errorf("edit with a bare -- should clear options only: %+v", a)
+	}
+	must(t, modelCmd(cfg, path, "/h", []string{"add", "fable5", "claude-fable-5-2"}, &out, &log))
+	if err := modelCmd(cfg, path, "/h", []string{"add", "fable5", "x"}, &out, &log); err == nil {
+		t.Error("duplicate model name accepted")
+	}
+	saved, err := LoadConfig(path)
+	must(t, err)
+	if saved.Models["fable5"] != "claude-fable-5-2" {
+		t.Errorf("model names not saved: %v", saved.Models)
 	}
 }

@@ -27,12 +27,14 @@ type Account struct {
 }
 
 type Config struct {
-	Accounts  []Account     `json:"accounts"`
-	Aliases   []Alias       `json:"aliases,omitempty"`
-	Providers []Provider    `json:"providers,omitempty"`
-	Mux       string        `json:"mux,omitempty"`
-	ShimDir   string        `json:"shimDir,omitempty"`
-	Sessions  SessionConfig `json:"sessions,omitzero"`
+	Accounts  []Account  `json:"accounts"`
+	Aliases   []Alias    `json:"aliases,omitempty"`
+	Providers []Provider `json:"providers,omitempty"`
+	Mux       string     `json:"mux,omitempty"`
+	// Models maps short model names to the ids providers know, e.g. fable5 -> claude-fable-5-2.
+	Models   map[string]string `json:"models,omitempty"`
+	ShimDir  string            `json:"shimDir,omitempty"`
+	Sessions SessionConfig     `json:"sessions,omitzero"`
 }
 
 // SessionConfig is read by the sessions command.

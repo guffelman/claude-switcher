@@ -83,11 +83,13 @@ func (o overrides) apply(p Profile) (Profile, error) {
 
 const aliasUsage = `usage:
   claude-switcher alias                      list aliases
-  claude-switcher alias add <name> [--profile p] [--model id]
-  claude-switcher alias edit <name> [--profile p] [--model id]
+  claude-switcher alias add <name> [--profile p] [--model id] [-- options...]
+  claude-switcher alias edit <name> [--profile p] [--model id] [-- options...]
   claude-switcher alias remove <name>
 An alias is another name for a profile, with its own default model if --model is set
-(--model "" clears it). In a terminal, add and edit ask for anything left out.`
+(--model "" clears it). Options after -- are added to every launch of the alias, e.g.
+-- --model huihui --safe; "edit <name> --" alone clears them. In a terminal, add and
+edit ask for anything left out.`
 
 func aliasCmd(cfg *Config, path, home string, args []string, out, log io.Writer) error {
 	if len(args) == 0 || args[0] == "list" {
@@ -124,7 +126,13 @@ func aliasCmd(cfg *Config, path, home string, args []string, out, log io.Writer)
 }
 
 // parseFields takes the name first or last and returns only the flags given.
+// Anything after "--" comes back as fields["--"], one argument per line.
 func parseFields(args []string, log io.Writer, names ...string) (string, map[string]string, error) {
+	var opts []string
+	hasOpts := false
+	if i := slices.Index(args, "--"); i >= 0 {
+		opts, args, hasOpts = args[i+1:], args[:i], true
+	}
 	name := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		name, args = args[0], args[1:]
@@ -147,6 +155,9 @@ func parseFields(args []string, log io.Writer, names ...string) (string, map[str
 	if v, ok := fields["account"]; ok {
 		fields["profile"] = v
 		delete(fields, "account")
+	}
+	if hasOpts {
+		fields["--"] = strings.Join(opts, "\n")
 	}
 	return strings.TrimSpace(name), fields, nil
 }
@@ -185,6 +196,12 @@ func addOrEdit(cfg *Config, path, home, sub, name string, fields map[string]stri
 	}
 	if v, ok := fields["model"]; ok {
 		current.Model = v
+	}
+	if v, ok := fields["--"]; ok {
+		current.Args = nil
+		if v != "" {
+			current.Args = strings.Split(v, "\n")
+		}
 	}
 
 	if len(fields) == 0 || current.Profile == "" {
@@ -281,13 +298,13 @@ func printAliases(cfg *Config, out io.Writer) error {
 	var rows [][]string
 	for _, a := range cfg.Aliases {
 		p, _ := cfg.Profile(a.Name)
-		model := orDash(shortModel(p.Model))
+		model := orDash(cfg.modelLabel(p.Model))
 		if a.Model == "" && p.Model != "" {
 			model = dim.Render(model + " (profile)")
 		}
-		rows = append(rows, []string{accent.Render(a.Name), a.Profile, p.Provider.Name, model, a.Name + "claude"})
+		rows = append(rows, []string{accent.Render(a.Name), a.Profile, p.Provider.Name, model, orDash(strings.Join(a.Args, " ")), a.Name + "claude"})
 	}
-	return printTable(out, []string{"ALIAS", "PROFILE", "PROVIDER", "MODEL", "COMMAND"}, rows)
+	return printTable(out, []string{"ALIAS", "PROFILE", "PROVIDER", "MODEL", "OPTIONS", "COMMAND"}, rows)
 }
 
 func statusCmd(cfg *Config, home string, out io.Writer) error {
@@ -344,4 +361,56 @@ func providersCmd(cfg *Config, out io.Writer) error {
 		rows = append(rows, []string{accent.Render(b.Name), cmp.Or(b.Command, "claude"), orDash(b.API), orDash(b.BaseURL), orDash(shortModel(b.Model)), perms})
 	}
 	return printTable(out, []string{"PROVIDER", "COMMAND", "API", "URL", "MODEL", "PROMPTS"}, rows)
+}
+
+const modelUsage = `usage:
+  claude-switcher model                      list model names
+  claude-switcher model add <name> <model id>
+  claude-switcher model remove <name>
+A model name stands for the full id anywhere a model is given: --model, alias and profile models.`
+
+func modelCmd(cfg *Config, path, home string, args []string, out, log io.Writer) error {
+	if len(args) == 0 || args[0] == "list" {
+		if len(cfg.Models) == 0 {
+			fmt.Fprintln(out, "no model names yet; add one with: claude-switcher model add <name> <model id>")
+			return nil
+		}
+		names := make([]string, 0, len(cfg.Models))
+		for n := range cfg.Models {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		var rows [][]string
+		for _, n := range names {
+			rows = append(rows, []string{accent.Render(n), cfg.Models[n]})
+		}
+		return printTable(out, []string{"NAME", "MODEL"}, rows)
+	}
+	switch args[0] {
+	case "add":
+		if len(args) != 3 {
+			return errors.New(modelUsage)
+		}
+		if err := cfg.AddModelName(args[1], args[2]); err != nil {
+			return err
+		}
+	case "remove", "rm", "delete":
+		if len(args) != 2 {
+			return errors.New(modelUsage)
+		}
+		if err := cfg.RemoveModelName(args[1]); err != nil {
+			return err
+		}
+	default:
+		return errors.New(modelUsage)
+	}
+	if err := cfg.Save(path); err != nil {
+		return err
+	}
+	verb := "removed"
+	if args[0] == "add" {
+		verb = "added"
+	}
+	fmt.Fprintf(log, "%s model name %s\n", verb, args[1])
+	return nil
 }

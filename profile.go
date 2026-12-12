@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -12,6 +13,8 @@ type Alias struct {
 	Name    string `json:"name"`
 	Profile string `json:"profile"`
 	Model   string `json:"model,omitempty"`
+	// Args are options added to every launch of the alias, before the ones typed.
+	Args []string `json:"args,omitempty"`
 }
 
 // Provider is the program a profile runs and the model server it talks to.
@@ -42,6 +45,9 @@ type Profile struct {
 	Mux      string
 	// Safe keeps Claude's permission prompts on a backend that skips them, for this launch.
 	Safe bool
+	// Args are the alias's own options; models are the config's short model names.
+	Args   []string
+	models map[string]string
 	// MuxSet marks a multiplexer chosen for this launch, which outranks CLAUDE_SWITCHER_MUX.
 	MuxSet bool
 }
@@ -123,12 +129,74 @@ func (c *Config) Profile(choice string) (Profile, error) {
 	if !ok {
 		return Profile{}, fmt.Errorf("%s: no provider %q", a.Name, a.Provider)
 	}
-	p := Profile{Name: a.Name, Account: a, Provider: b, Model: cmp.Or(a.Model, b.Model), Mux: cmp.Or(a.Mux, c.Mux, "none")}
+	p := Profile{Name: a.Name, Account: a, Provider: b, Model: cmp.Or(a.Model, b.Model), Mux: cmp.Or(a.Mux, c.Mux, "none"), models: c.Models}
 	if al := c.alias(choice); al != nil {
 		p.Name = al.Name
 		p.Model = cmp.Or(al.Model, p.Model)
+		p.Args = al.Args
 	}
 	return p, nil
+}
+
+// withLaunchArgs puts the alias's options before the typed ones, applies
+// --model and --safe from either (the typed ones win), and expands a short
+// model name. It returns the arguments left for the program.
+func (p Profile) withLaunchArgs(args []string) (Profile, []string, error) {
+	o, rest := takeLaunchFlags(append(slices.Clone(p.Args), args...))
+	p, err := o.apply(p)
+	if err != nil {
+		return p, nil, err
+	}
+	if full, ok := p.models[p.Model]; ok {
+		p.Model = full
+	}
+	return p, rest, nil
+}
+
+var validModelName = regexp.MustCompile(`^[a-z][a-z0-9._-]*$`)
+
+func (c *Config) AddModelName(short, full string) error {
+	if !validModelName.MatchString(short) {
+		return fmt.Errorf("%q: model names start with a letter and use lowercase letters, digits, '.', '-' and '_'", short)
+	}
+	if old, ok := c.Models[short]; ok {
+		return fmt.Errorf("model name %q already exists (%s); remove it first", short, old)
+	}
+	if strings.TrimSpace(full) == "" {
+		return fmt.Errorf("model name %q needs a model id", short)
+	}
+	if c.Models == nil {
+		c.Models = map[string]string{}
+	}
+	c.Models[short] = full
+	return nil
+}
+
+func (c *Config) RemoveModelName(short string) error {
+	if _, ok := c.Models[short]; !ok {
+		best, dist := "", 3
+		for n := range c.Models {
+			if d := editDistance(short, n); d < dist {
+				best, dist = n, d
+			}
+		}
+		if best != "" {
+			return fmt.Errorf("no model name %q; did you mean %q?", short, best)
+		}
+		return fmt.Errorf("no model name %q", short)
+	}
+	delete(c.Models, short)
+	return nil
+}
+
+// modelLabel is the short name for a model id when there is one.
+func (c *Config) modelLabel(id string) string {
+	for short, full := range c.Models {
+		if full == id {
+			return short
+		}
+	}
+	return shortModel(id)
 }
 
 func (c *Config) checkProfiles() error {
@@ -151,6 +219,11 @@ func (c *Config) checkProfiles() error {
 		}
 		if a.Mux != "" && !slices.Contains(muxes, a.Mux) {
 			return fmt.Errorf("profile %s: mux %q: use one of %s", a.Name, a.Mux, strings.Join(muxes, ", "))
+		}
+	}
+	for n := range c.Models {
+		if !validModelName.MatchString(n) {
+			return fmt.Errorf("model name %q: use lowercase letters, digits, '.', '-' and '_'", n)
 		}
 	}
 	for _, a := range c.Aliases {
@@ -229,10 +302,14 @@ func (c *Config) suggest(name string) string {
 }
 
 func describe(a Alias) string {
-	if a.Model == "" {
-		return "profile " + a.Profile
+	s := "profile " + a.Profile
+	if a.Model != "" {
+		s += ", model " + a.Model
 	}
-	return "profile " + a.Profile + ", model " + a.Model
+	if len(a.Args) > 0 {
+		s += ", options " + strings.Join(a.Args, " ")
+	}
+	return s
 }
 
 func editDistance(a, b string) int {

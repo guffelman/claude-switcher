@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ func TestLegacyAccountAliasesMigrate(t *testing.T) {
 		t.Errorf("legacy aliases left on the account: %v", cfg.Accounts[0].Aliases)
 	}
 	want := []Alias{{Name: "w", Profile: "work"}, {Name: "job", Profile: "work"}}
-	if !slices.Equal(cfg.Aliases, want) {
+	if !reflect.DeepEqual(cfg.Aliases, want) {
 		t.Errorf("aliases = %+v, want %+v", cfg.Aliases, want)
 	}
 	must(t, cfg.Save(path))
@@ -173,5 +174,48 @@ func TestTakeLaunchFlags(t *testing.T) {
 	o, _ = takeLaunchFlags([]string{"--model=opus"})
 	if o.model == nil || *o.model != "opus" {
 		t.Errorf("--model= form: %+v", o)
+	}
+}
+
+func TestAliasOptionsAndModelNames(t *testing.T) {
+	cfg := localConfig()
+	cfg.Models = map[string]string{"huihui": "vanch007--Huihui-abliterated", "fable5": "claude-fable-5-2"}
+	cfg.Aliases = append(cfg.Aliases, Alias{Name: "abl", Profile: "local", Args: []string{"--model", "huihui", "--verbose"}})
+	must(t, cfg.check())
+
+	p, err := cfg.Profile("abl")
+	must(t, err)
+	p, args, err := p.withLaunchArgs([]string{"hi"})
+	must(t, err)
+	if p.Model != "vanch007--Huihui-abliterated" || !slices.Equal(args, []string{"--verbose", "hi"}) {
+		t.Errorf("alias options: model %q args %q", p.Model, args)
+	}
+	p, _ = cfg.Profile("abl")
+	p, _, err = p.withLaunchArgs([]string{"--model", "fable5"})
+	must(t, err)
+	if p.Model != "claude-fable-5-2" {
+		t.Errorf("a model given at launch should win over the alias's and expand: %q", p.Model)
+	}
+	p, _ = cfg.Profile("qw")
+	if p, _, _ = p.withLaunchArgs(nil); p.Model != "qwen" {
+		t.Errorf("unknown names pass through unchanged: %q", p.Model)
+	}
+}
+
+func TestModelNameCommands(t *testing.T) {
+	cfg := testConfig()
+	must(t, cfg.AddModelName("fable5", "claude-fable-5-2"))
+	if err := cfg.AddModelName("fable5", "x"); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("duplicate model name: %v", err)
+	}
+	if err := cfg.AddModelName("Bad Name", "x"); err == nil {
+		t.Error("bad model name accepted")
+	}
+	if err := cfg.RemoveModelName("fabel5"); err == nil || !strings.Contains(err.Error(), `"fable5"`) {
+		t.Errorf("missing model name should suggest the near one: %v", err)
+	}
+	must(t, cfg.RemoveModelName("fable5"))
+	if len(cfg.Models) != 0 {
+		t.Errorf("not removed: %v", cfg.Models)
 	}
 }

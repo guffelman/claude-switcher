@@ -62,6 +62,7 @@ Every profile and alias also gets a `<name>claude` command, written as a small s
 | `claude-switcher alias [add\|edit\|remove] <name>` | manage aliases (below); with no arguments, list them |
 | `claude-switcher status` | every profile's login, plan and when the login expires |
 | `claude-switcher login <profile>`, `logout <profile>` | sign a profile in or out (`claude auth login` as that profile; `--console`, `--sso` and `--email` pass through) |
+| `claude-switcher model [add\|remove] <name> [id]` | short names for model ids; with no arguments, list them |
 | `claude-switcher providers` | the programs and model servers profiles can use |
 | `claude-switcher list` | profiles and their config dirs |
 | `claude-switcher share <profile>` | link shared config into a profile again, e.g. after adding a skills dir |
@@ -115,7 +116,25 @@ claude-switcher alias remove wopus
 claude-switcher alias
 ```
 
+Options after `--` are added to every launch of the alias, before anything you type, so what you type wins. `--model` and `--safe` among them work as above:
+
+```
+claude-switcher alias add abl --profile local -- --model huihui
+claude-switcher alias edit abl --            # clear the options
+```
+
 In a terminal, `add` and `edit` ask for anything you leave out: pick the profile and the model (listed from the profile's provider) from filterable lists. Adding a name that exists, or editing or removing one that does not, is an error that names the closest match.
+
+## Model names
+
+Short names for long model ids work anywhere a model is given: `--model`, an alias's or profile's model, or an alias's options.
+
+```
+claude-switcher model add fable5 claude-fable-5-2
+claude-switcher model add huihui vanch007--Huihui-Qwen3.6-35B-A3B-abliterated-mlx-4bit
+claude-switcher model remove fable5
+claude-switcher model
+```
 
 ## Multiplexers
 

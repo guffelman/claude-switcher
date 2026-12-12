@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -75,7 +76,7 @@ func TestConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := LoadConfig(path)
-	if err != nil || len(got.Accounts) != 2 || len(got.Aliases) != 3 || got.Aliases[2] != (Alias{Name: "home", Profile: "personal"}) {
+	if err != nil || len(got.Accounts) != 2 || len(got.Aliases) != 3 || !reflect.DeepEqual(got.Aliases[2], Alias{Name: "home", Profile: "personal"}) {
 		t.Fatalf("round trip lost data: %+v %v", got, err)
 	}
 }

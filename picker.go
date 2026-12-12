@@ -318,7 +318,7 @@ func (p *picker) providerCell(r pickRow) string {
 		}
 	}
 	if r.profile.Model != "" {
-		s += dim.Render(" · " + shortModel(r.profile.Model))
+		s += dim.Render(" · " + p.cfg.modelLabel(r.profile.Model))
 	}
 	return s
 }
@@ -418,8 +418,15 @@ func (p *picker) detail() string {
 		var parts []string
 		for _, a := range r.aliases {
 			s := a.Name + "claude"
+			var extra []string
 			if a.Model != "" {
-				s += dim.Render(" (" + shortModel(a.Model) + ")")
+				extra = append(extra, p.cfg.modelLabel(a.Model))
+			}
+			if len(a.Args) > 0 {
+				extra = append(extra, strings.Join(a.Args, " "))
+			}
+			if len(extra) > 0 {
+				s += dim.Render(" (" + strings.Join(extra, "; ") + ")")
 			}
 			parts = append(parts, s)
 		}
