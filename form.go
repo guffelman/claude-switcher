@@ -127,7 +127,7 @@ func (m *formModel) enter(at int) tea.Cmd {
 func fetchModels(b Provider) tea.Msg {
 	models, err := listModels(b, os.Getenv)
 	if err != nil && len(b.Start) > 0 {
-		if runStart(b.Start) == nil {
+		if _, serr := runStart(b); serr == nil {
 			for deadline := time.Now().Add(30 * time.Second); err != nil && time.Now().Before(deadline); {
 				time.Sleep(500 * time.Millisecond)
 				models, err = listModels(b, os.Getenv)

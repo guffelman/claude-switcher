@@ -88,6 +88,7 @@ claude-switcher edit work --model opus --mux tmux
 | --- | --- | --- |
 | `claude` (default) | Claude Code | the profile's own login |
 | `omlx` | Claude Code against a local oMLX server at `http://127.0.0.1:8000` | starts oMLX when it is not running, and checks that it serves the model |
+| `mlxvlm` | Claude Code against a local [mlx-vlm](https://github.com/Blaizzy/mlx-vlm) server at `http://127.0.0.1:8012` | starts `mlx_vlm.server` 0.8.4 through `uvx` when it is not running, serving every model under `~/.omlx/models` and the Hugging Face cache; the model id is the model's full path, and it loads on the first request. Claude Code compacts at 131072 tokens |
 | `openclaude` | [OpenClaude](https://github.com/Gitlawb/openclaude), if installed | uses its own `/provider` setup unless the provider sets `baseURL` |
 
 Add your own, or replace a built-in, in the config's `providers` list:
@@ -101,7 +102,7 @@ Add your own, or replace a built-in, in the config's `providers` list:
 ]
 ```
 
-`api: anthropic` points Claude Code at an Anthropic-compatible server (`ANTHROPIC_BASE_URL`, every model slot set to the launch's model, nonessential traffic off, `context` as the compaction window). `api: openai` sets the `OPENAI_*` variables OpenClaude reads. `apiKeyEnv` names a variable holding the server's key; without one a configured server gets the placeholder `local`, and real `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` values are never sent to it. `skipPermissions` starts Claude Code with `--dangerously-skip-permissions` unless the launch uses `--safe`. `env` adds variables, `args` goes before your own arguments, and `configVar` names the variable that receives the profile's config dir (Claude Code's `CLAUDE_CONFIG_DIR` by default; none for other programs).
+`api: anthropic` points Claude Code at an Anthropic-compatible server (`ANTHROPIC_BASE_URL`, every model slot set to the launch's model, nonessential traffic off, `context` as the compaction window). `api: openai` sets the `OPENAI_*` variables OpenClaude reads. `apiKeyEnv` names a variable holding the server's key; without one a configured server gets the placeholder `local`, and real `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` values are never sent to it. A `start` command may launch the server and exit (as `omlx-cli start` does) or be the server itself (as `mlx_vlm.server` is): either way it runs in the background, in its own session so it outlives the terminal, with its output in the user cache dir (`claude-switcher/<provider>.log`, under `~/Library/Caches` on macOS). While one start is still coming up, other launches of the same provider wait for it instead of starting a second server. A leading `~/` in its arguments is your home dir. The server keeps running after Claude exits. `skipPermissions` starts Claude Code with `--dangerously-skip-permissions` unless the launch uses `--safe`. `env` adds variables, `args` goes before your own arguments, and `configVar` names the variable that receives the profile's config dir (Claude Code's `CLAUDE_CONFIG_DIR` by default; none for other programs).
 
 ## Aliases
 
@@ -111,6 +112,8 @@ An alias is another name for a profile, with its own default model if you give i
 claude-switcher alias add w --profile work
 claude-switcher alias add wopus --profile work --model opus
 claude-switcher alias add qwen --profile local --model Qwen3.8-27B-MLX-4bit
+claude-switcher add vlm --dir ~/.claude --provider mlxvlm
+claude-switcher alias add un --profile vlm --model ~/.omlx/models/MiniCPM5-15B-A2.5B-Uncensored-Abliterated-MLX-4bit
 claude-switcher alias edit qwen --model ""
 claude-switcher alias remove wopus
 claude-switcher alias

@@ -82,7 +82,7 @@ func TestConfigProvidersOverrideBuiltins(t *testing.T) {
 	for _, b := range cfg.AllProviders() {
 		names = append(names, b.Name)
 	}
-	if !slices.Equal(names, []string{"claude", "omlx", "openclaude"}) {
+	if !slices.Equal(names, []string{"claude", "omlx", "mlxvlm", "openclaude"}) {
 		t.Errorf("AllProviders = %v", names)
 	}
 }
@@ -217,5 +217,21 @@ func TestModelNameCommands(t *testing.T) {
 	must(t, cfg.RemoveModelName("fable5"))
 	if len(cfg.Models) != 0 {
 		t.Errorf("not removed: %v", cfg.Models)
+	}
+}
+
+func TestMLXVLMProvider(t *testing.T) {
+	b, ok := (&Config{}).Provider("mlxvlm")
+	if !ok || b.Command != "claude" || b.API != "anthropic" || b.BaseURL != "http://127.0.0.1:8012" || b.Model != "" || b.Context != 131072 {
+		t.Fatalf("mlxvlm = %+v", b)
+	}
+	start := strings.Join(b.Start, " ")
+	for _, want := range []string{"mlx-vlm==0.8.4", "mlx_vlm.server", "--port 8012", "--host 127.0.0.1", "--model-dir ~/.omlx/models"} {
+		if !strings.Contains(start, want) {
+			t.Errorf("start %q lacks %q", start, want)
+		}
+	}
+	if slices.Contains(b.Start, "--model") {
+		t.Errorf("the model comes from the launch, not the start command: %q", start)
 	}
 }

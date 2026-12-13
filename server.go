@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -54,24 +56,92 @@ func listModels(b Provider, getenv func(string) string) ([]string, error) {
 	return ids, nil
 }
 
-func runStart(cmd []string) error {
-	return exec.Command(cmd[0], cmd[1:]...).Run()
+func startLog(name string) string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, "claude-switcher", name+".log")
+}
+
+// runStart launches a provider's start command without waiting for it, since
+// the command may be the server itself. It runs in its own session so it
+// outlives this terminal, with its output in startLog. done reports its exit.
+// The command inherits a lock on its log; while it holds it, another start of
+// the same provider launches nothing and done is nil, so two launches during
+// one startup share a server instead of racing for its port.
+func runStart(b Provider) (<-chan error, error) {
+	home, _ := os.UserHomeDir()
+	args := make([]string, len(b.Start))
+	for i, a := range b.Start {
+		if a == "~" || strings.HasPrefix(a, "~/") {
+			a = expandHome(a, home)
+		}
+		args[i] = a
+	}
+	path := startLog(b.Name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if !lockFile(f) {
+		f.Close()
+		return nil, nil
+	}
+	if err := f.Truncate(0); err != nil {
+		f.Close()
+		return nil, err
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdout, cmd.Stderr = f, f
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		f.Close()
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		f.Close()
+		if err != nil {
+			err = fmt.Errorf("%w: %s (log: %s)", err, logTail(path), path)
+		}
+		done <- err
+	}()
+	return done, nil
+}
+
+func logTail(path string) string {
+	b, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return lines[len(lines)-1]
 }
 
 // ensureServer makes sure a backend's model server answers, starting it when
 // the backend says how, and that it serves the model.
-func ensureServer(b Provider, model string, getenv func(string) string, log io.Writer, start func([]string) error, wait time.Duration) error {
+func ensureServer(b Provider, model string, getenv func(string) string, log io.Writer, start func(Provider) (<-chan error, error), wait time.Duration) error {
 	if b.BaseURL == "" {
 		return nil
 	}
 	models, err := listModels(b, getenv)
 	if err != nil && len(b.Start) > 0 {
 		fmt.Fprintf(log, "claude-switcher: starting %s...\n", b.Name)
-		if serr := start(b.Start); serr != nil {
+		done, serr := start(b)
+		if serr != nil {
 			return fmt.Errorf("starting %s with %s: %w", b.Name, strings.Join(b.Start, " "), serr)
 		}
 		for deadline := time.Now().Add(wait); err != nil && time.Now().Before(deadline); {
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case serr := <-done:
+				if serr != nil {
+					return fmt.Errorf("starting %s with %s: %w", b.Name, strings.Join(b.Start, " "), serr)
+				}
+				done = nil
+			case <-time.After(100 * time.Millisecond):
+			}
 			models, err = listModels(b, getenv)
 		}
 	}

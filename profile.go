@@ -58,6 +58,8 @@ var builtinProviders = []Provider{
 	{Name: "claude", Command: "claude"},
 	{Name: "omlx", Command: "claude", API: "anthropic", BaseURL: "http://127.0.0.1:8000",
 		Start: []string{"/Applications/oMLX.app/Contents/MacOS/omlx-cli", "start"}},
+	{Name: "mlxvlm", Command: "claude", API: "anthropic", BaseURL: "http://127.0.0.1:8012", Context: 131072,
+		Start: []string{"uvx", "--from", "mlx-vlm==0.8.4", "mlx_vlm.server", "--host", "127.0.0.1", "--port", "8012", "--model-dir", "~/.omlx/models"}},
 	{Name: "openclaude", Command: "openclaude", API: "openai"},
 }
 
