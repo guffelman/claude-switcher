@@ -16,7 +16,7 @@ func TestSyncShims(t *testing.T) {
 
 	r, err := syncShims(dir, exe, []string{"work", "w", "p"})
 	must(t, err)
-	if !slices.Equal(r.Added, []string{"wclaude", "workclaude"}) || !slices.Equal(r.Skipped, []string{"pclaude"}) {
+	if !slices.Equal(r.Added, []string{shimFile("w"), shimFile("work")}) || !slices.Equal(r.Skipped, []string{shimFile("p")}) {
 		t.Errorf("first sync: %+v", r)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, shimFile("w")))
@@ -29,7 +29,7 @@ func TestSyncShims(t *testing.T) {
 
 	r, err = syncShims(dir, exe, []string{"work"})
 	must(t, err)
-	if !slices.Equal(r.Removed, []string{"wclaude"}) || len(r.Added) != 0 {
+	if !slices.Equal(r.Removed, []string{shimFile("w")}) || len(r.Added) != 0 {
 		t.Errorf("second sync: %+v", r)
 	}
 	if _, err := os.Stat(filepath.Join(dir, shimFile("w"))); !os.IsNotExist(err) {

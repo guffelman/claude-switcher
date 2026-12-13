@@ -133,7 +133,8 @@ func TestRunStartDetaches(t *testing.T) {
 		t.Fatal("exit not reported")
 	}
 
-	done, err = runStart(Provider{Name: "home", Start: []string{"sh", "-c", `test "$0" = "$HOME/models"`, "~/models"}})
+	userHome, _ := os.UserHomeDir()
+	done, err = runStart(Provider{Name: "home", Start: []string{"sh", "-c", `test "$0" = "$1"`, "~/models", filepath.Join(userHome, "models")}})
 	must(t, err)
 	if err := <-done; err != nil {
 		t.Errorf("~ in start arguments should expand to the home dir: %v", err)
