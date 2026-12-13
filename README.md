@@ -199,7 +199,7 @@ claude-switcher sessions rm <ref>
 claude-switcher sessions digest <ref>
 ```
 
-Sessions open in a running `claude` cannot be trashed or moved, since Claude keeps writing to them; opening one a second time asks first (`--force` on the command line). Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
+Sessions open in a running `claude` cannot be trashed or moved, since Claude keeps writing to them. Opening one that runs in a tmux session on this machine attaches to that session (`enter` here, `w` in a new Ghostty window, switching client when already inside tmux) instead of resuming a second copy; opening one that runs outside tmux asks first (`--force` on the command line). Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
 
 `list --json` prints one JSON object per line: `session` events as sessions are found, `summary` events as summaries finish (`stale` marks an older summary of a session that has changed since), `error`, `status`, `listed` once every machine has answered, and `done`. Other clients can run it over ssh.
 

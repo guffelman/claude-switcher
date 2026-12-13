@@ -493,7 +493,7 @@ func (b *browser) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if sel != nil {
 			s, acct := sel.s, b.accountName()
-			return b.guardOpen(s, func() (tea.Model, tea.Cmd) {
+			return b.guardOpen(s, false, func() (tea.Model, tea.Cmd) {
 				b.after = func() error { return b.e.open(context.Background(), s, acct) }
 				return b, tea.Quit
 			})
@@ -501,7 +501,7 @@ func (b *browser) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "w":
 		if sel != nil {
 			s, acct := sel.s, b.accountName()
-			return b.guardOpen(s, func() (tea.Model, tea.Cmd) {
+			return b.guardOpen(s, true, func() (tea.Model, tea.Cmd) {
 				return b, func() tea.Msg {
 					return doneMsg{status: "opened " + s.ID[:8] + " in a new window", err: b.e.openWindow(s, acct, s.Live != nil)}
 				}
@@ -583,11 +583,21 @@ func (b *browser) startPrompt(m mode, label, value string) {
 	b.input.Focus()
 }
 
-// guardOpen runs open at once, or asks first when the session is already
-// open in a running claude.
-func (b *browser) guardOpen(s sessions.Session, open func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
+// guardOpen runs open at once for a closed session, attaches to the tmux
+// session one is already running in (here, or in a new window), and asks
+// first for one open in a claude outside tmux.
+func (b *browser) guardOpen(s sessions.Session, window bool, open func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
 	if s.Live == nil {
 		return open()
+	}
+	if name, ok := b.e.liveTmux(s); ok {
+		if window {
+			return b, func() tea.Msg {
+				return doneMsg{status: "attached " + s.ID[:8] + " in a new window", err: attachTmuxWindow(name)}
+			}
+		}
+		b.after = func() error { return attachTmux(name) }
+		return b, tea.Quit
 	}
 	b.pending = open
 	b.startPrompt(confirmingOpen, fmt.Sprintf("already open in claude (pid %d, %s); open a second copy anyway? y/n ", s.Live.PID, s.Live.Status), "")

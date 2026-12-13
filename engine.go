@@ -49,6 +49,8 @@ type engine struct {
 	cache    summary.Cache
 	model    summary.Model
 	workers  int
+	// tmuxOf finds the tmux session a process runs in; nil means tmuxSession.
+	tmuxOf func(pid int) (string, bool)
 }
 
 func newEngine(cfg *Config, home string) (*engine, error) {
@@ -220,6 +222,17 @@ func (e *engine) machine(name string) (Machine, bool) {
 }
 
 func (e *engine) isLocal(s sessions.Session) bool { return s.Machine == e.host }
+
+// liveTmux names the tmux session a session on this machine is running in.
+func (e *engine) liveTmux(s sessions.Session) (string, bool) {
+	if s.Live == nil || !e.isLocal(s) {
+		return "", false
+	}
+	if e.tmuxOf != nil {
+		return e.tmuxOf(s.Live.PID)
+	}
+	return tmuxSession(s.Live.PID)
+}
 
 func (e *engine) listRemote(ctx context.Context, m Machine) ([]sessions.Session, error) {
 	out, err := remoteOutput(ctx, m, "sessions", "list", "--json", "--local", "--no-summary")

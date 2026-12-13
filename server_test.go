@@ -104,6 +104,8 @@ func TestRunStartDetaches(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 
+	slowLog, _ := startLog("slow")
+	badLog, _ := startLog("bad")
 	t0 := time.Now()
 	done, err := runStart(Provider{Name: "slow", Start: []string{"sh", "-c", "echo up; sleep 2"}})
 	must(t, err)
@@ -115,16 +117,16 @@ func TestRunStartDetaches(t *testing.T) {
 		t.Fatalf("server reported exit early: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
-	logs, _ := os.ReadFile(startLog("slow"))
+	logs, _ := os.ReadFile(slowLog)
 	if !strings.Contains(string(logs), "up") {
-		t.Errorf("start output should go to %s: %q", startLog("slow"), logs)
+		t.Errorf("start output should go to %s: %q", slowLog, logs)
 	}
 
 	done, err = runStart(Provider{Name: "bad", Start: []string{"sh", "-c", "echo broken >&2; exit 3"}})
 	must(t, err)
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "broken") || !strings.Contains(err.Error(), startLog("bad")) {
+		if err == nil || !strings.Contains(err.Error(), "broken") || !strings.Contains(err.Error(), badLog) {
 			t.Errorf("exit should carry the log tail and path: %v", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -143,6 +145,7 @@ func TestRunStartOnce(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	marker := filepath.Join(home, "second")
+	srvLog, _ := startLog("srv")
 
 	first, err := runStart(Provider{Name: "srv", Start: []string{"sh", "-c", "echo first; sleep 3"}})
 	must(t, err)
@@ -156,7 +159,7 @@ func TestRunStartOnce(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("a second server was started while the first was still running")
 	}
-	if logs, _ := os.ReadFile(startLog("srv")); !strings.Contains(string(logs), "first") {
+	if logs, _ := os.ReadFile(srvLog); !strings.Contains(string(logs), "first") {
 		t.Errorf("the running server's log was truncated: %q", logs)
 	}
 	if err := <-first; err != nil {

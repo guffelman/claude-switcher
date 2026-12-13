@@ -237,3 +237,36 @@ func TestTmuxFirstPinsSessionsOpenInTmux(t *testing.T) {
 		t.Errorf("toggled off by project = %s", got)
 	}
 }
+
+func TestOpenAttachesASessionRunningInTmux(t *testing.T) {
+	inTmux := &item{s: sessions.Session{ID: "aaaaaaaa", Path: "/a.jsonl", Machine: "here", ModTime: time.Now(), Live: &sessions.Live{PID: 42, Status: "idle"}}}
+	b := testBrowser(inTmux)
+	b.account = -1
+	b.e = &engine{host: "here", tmuxOf: func(pid int) (string, bool) { return "claude-a-1", pid == 42 }}
+
+	_, cmd := b.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if b.mode != normal || b.after == nil || cmd == nil {
+		t.Fatalf("enter should attach without asking: mode %v, after set %v", b.mode, b.after != nil)
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("enter should leave the browser to attach")
+	}
+
+	elsewhere := &item{s: sessions.Session{ID: "bbbbbbbb", Path: "/b.jsonl", Machine: "here", ModTime: time.Now(), Live: &sessions.Live{PID: 7, Status: "idle"}}}
+	b = testBrowser(elsewhere)
+	b.account = -1
+	b.e = &engine{host: "here", tmuxOf: func(pid int) (string, bool) { return "", false }}
+	b.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if b.mode != confirmingOpen || b.after != nil {
+		t.Error("a session open outside tmux should still ask before a second copy")
+	}
+
+	remote := &item{s: sessions.Session{ID: "cccccccc", Path: "/c.jsonl", Machine: "desktop", ModTime: time.Now(), Live: &sessions.Live{PID: 42, Status: "idle"}}}
+	b = testBrowser(remote)
+	b.account = -1
+	b.e = &engine{host: "here", tmuxOf: func(pid int) (string, bool) { return "claude-a-1", true }}
+	b.key(tea.KeyMsg{Type: tea.KeyEnter})
+	if b.mode != confirmingOpen {
+		t.Error("a pid on another machine says nothing about local tmux")
+	}
+}

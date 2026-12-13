@@ -269,7 +269,7 @@ func openCmd(ctx context.Context, e *engine, args []string) error {
 	}
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
 		if l := list[0].Live; l != nil && !*force {
-			if name, ok := tmuxSession(l.PID); ok && e.isLocal(list[0]) {
+			if name, ok := e.liveTmux(list[0]); ok {
 				if *window {
 					return attachTmuxWindow(name)
 				}

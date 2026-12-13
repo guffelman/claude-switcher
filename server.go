@@ -56,12 +56,12 @@ func listModels(b Provider, getenv func(string) string) ([]string, error) {
 	return ids, nil
 }
 
-func startLog(name string) string {
+func startLog(name string) (string, error) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
-		dir = os.TempDir()
+		return "", err
 	}
-	return filepath.Join(dir, "claude-switcher", name+".log")
+	return filepath.Join(dir, "claude-switcher", name+".log"), nil
 }
 
 // runStart launches a provider's start command without waiting for it, since
@@ -79,7 +79,10 @@ func runStart(b Provider) (<-chan error, error) {
 		}
 		args[i] = a
 	}
-	path := startLog(b.Name)
+	path, err := startLog(b.Name)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
