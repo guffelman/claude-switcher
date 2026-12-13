@@ -269,7 +269,7 @@ func openCmd(ctx context.Context, e *engine, args []string) error {
 	}
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
 		if l := list[0].Live; l != nil && !*force {
-			if name, ok := tmuxSession(l.PID); ok && e.isLocal(list[0]) {
+			if name, ok := e.liveTmux(list[0]); ok {
 				if *window {
 					return attachTmuxWindow(name)
 				}
@@ -544,7 +544,7 @@ func (e *engine) open(ctx context.Context, s sessions.Session, account string) e
 	if err := os.Chdir(s.Cwd); err != nil {
 		return fmt.Errorf("the session's directory is gone (%w); file it elsewhere with: claude-switcher sessions mv %s <dir>", err, s.ID[:8])
 	}
-	return start(&a, []string{"--resume", s.ID}, e.home)
+	return start(e.cfg.accountProfile(a), []string{"--resume", s.ID}, e.home, os.Stderr)
 }
 
 // openWindow resumes a session in a new Ghostty window, leaving this terminal alone.
@@ -616,7 +616,7 @@ func (e *engine) merge(ctx context.Context, list []sessions.Session, account, di
 		return err
 	}
 	prompt := "Read " + seed + ": it holds the summaries and endings of earlier sessions I'm continuing. Then give me a two-line recap of the combined state and wait for my next instruction."
-	return start(&a, []string{prompt}, e.home)
+	return start(e.cfg.accountProfile(a), []string{prompt}, e.home, os.Stderr)
 }
 
 // writeSeed keeps merge context out of argv, where other local users could

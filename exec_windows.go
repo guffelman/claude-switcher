@@ -1,28 +1,21 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"os/exec"
-	"os/signal"
+	"syscall"
 )
 
-// Windows has no exec(2), so claude runs as a child. Ctrl+C reaches it
-// directly through the shared console; the switcher only waits.
+// Windows has no exec(2), so the command runs as a child.
 func launch(path string, args, env []string) error {
-	cmd := exec.Command(path, args...)
-	cmd.Env = env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	signal.Ignore(os.Interrupt)
-
-	err := cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		os.Exit(exit.ExitCode())
-	}
+	code, err := runChild(path, args, env)
 	if err != nil {
 		return err
 	}
-	os.Exit(0)
+	os.Exit(code)
 	return nil
+}
+
+func detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 }

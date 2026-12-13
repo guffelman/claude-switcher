@@ -14,16 +14,27 @@ import (
 	"strings"
 )
 
+// Account is a profile: a Claude config dir with its provider, default model and multiplexer.
 type Account struct {
-	Name    string   `json:"name"`
-	Label   string   `json:"label,omitempty"`
-	Dir     string   `json:"dir,omitempty"`
+	Name     string `json:"name"`
+	Label    string `json:"label,omitempty"`
+	Dir      string `json:"dir,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Mux      string `json:"mux,omitempty"`
+	// Aliases is the old per-account form, read only; LoadConfig moves it to Config.Aliases.
 	Aliases []string `json:"aliases,omitempty"`
 }
 
 type Config struct {
-	Accounts []Account     `json:"accounts"`
-	Sessions SessionConfig `json:"sessions,omitzero"`
+	Accounts  []Account  `json:"accounts"`
+	Aliases   []Alias    `json:"aliases,omitempty"`
+	Providers []Provider `json:"providers,omitempty"`
+	Mux       string     `json:"mux,omitempty"`
+	// Models maps short model names to the ids providers know, e.g. fable5 -> claude-fable-5-2.
+	Models   map[string]string `json:"models,omitempty"`
+	ShimDir  string            `json:"shimDir,omitempty"`
+	Sessions SessionConfig     `json:"sessions,omitzero"`
 }
 
 // SessionConfig is read by the sessions command.
@@ -87,6 +98,12 @@ func LoadConfig(path string) (*Config, error) {
 	if err := json.Unmarshal(b, cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	for i, a := range cfg.Accounts {
+		for _, n := range a.Aliases {
+			cfg.Aliases = append(cfg.Aliases, Alias{Name: n, Profile: a.Name})
+		}
+		cfg.Accounts[i].Aliases = nil
+	}
 	if err := cfg.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -104,18 +121,27 @@ func (c *Config) Save(path string) error {
 	return os.WriteFile(path, append(b, '\n'), 0o600)
 }
 
-// Resolve accepts a 1-based menu number, an account name or an alias.
+// Resolve accepts a 1-based menu number, a profile name or an alias.
 func (c *Config) Resolve(choice string) (*Account, error) {
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if n, err := strconv.Atoi(choice); err == nil && n >= 1 && n <= len(c.Accounts) {
 		return &c.Accounts[n-1], nil
 	}
-	for i, a := range c.Accounts {
-		if a.Name == choice || slices.Contains(a.Aliases, choice) {
-			return &c.Accounts[i], nil
-		}
+	if al := c.alias(choice); al != nil {
+		choice = al.Profile
 	}
-	return nil, fmt.Errorf("no account %q", choice)
+	if a := c.account(choice); a != nil {
+		return a, nil
+	}
+	return nil, fmt.Errorf("no profile %q", choice)
+}
+
+func (c *Config) account(name string) *Account {
+	i := slices.IndexFunc(c.Accounts, func(a Account) bool { return a.Name == name })
+	if i < 0 {
+		return nil
+	}
+	return &c.Accounts[i]
 }
 
 func (c *Config) Add(a Account) error {
@@ -129,21 +155,21 @@ func (c *Config) Add(a Account) error {
 
 func (c *Config) check() error {
 	seen := map[string]bool{}
-	for _, a := range c.Accounts {
-		for _, n := range append([]string{a.Name}, a.Aliases...) {
-			if !validName.MatchString(n) {
-				return fmt.Errorf("%q: names and aliases must start with a letter and use only lowercase letters, digits and _", n)
-			}
-			if seen[n] {
-				return fmt.Errorf("%q is used more than once", n)
-			}
-			seen[n] = true
+	for _, n := range c.Names() {
+		if !validName.MatchString(n) {
+			return fmt.Errorf("%q: names and aliases must start with a letter and use only lowercase letters, digits and _", n)
 		}
+		if seen[n] {
+			return fmt.Errorf("%q is used more than once", n)
+		}
+		seen[n] = true
+	}
+	for _, a := range c.Accounts {
 		if a.Dir != "" && !filepath.IsAbs(a.Dir) && a.Dir != "~" && !strings.HasPrefix(a.Dir, "~/") && !strings.HasPrefix(a.Dir, `~\`) {
 			return fmt.Errorf("%s: dir %q must be absolute or start with ~", a.Name, a.Dir)
 		}
 	}
-	return nil
+	return c.checkProfiles()
 }
 
 func (c *Config) Remove(choice string) error {
@@ -151,8 +177,10 @@ func (c *Config) Remove(choice string) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(c.Accounts, func(x Account) bool { return x.Name == a.Name })
+	name := a.Name
+	i := slices.IndexFunc(c.Accounts, func(x Account) bool { return x.Name == name })
 	c.Accounts = slices.Delete(c.Accounts, i, i+1)
+	c.Aliases = slices.DeleteFunc(c.Aliases, func(x Alias) bool { return x.Profile == name })
 	return nil
 }
 
