@@ -207,7 +207,7 @@ func (c *Config) accountProfile(a Account) Profile {
 		return p
 	}
 	p := c.envProfile()
-	p.Name, p.Account = a.Name, &a
+	p.Name, p.Account, p.peers = a.Name, &a, c.Accounts
 	return p
 }
 
@@ -226,6 +226,11 @@ func start(p Profile, args []string, home string, log io.Writer) error {
 	}
 	if scripted(args) {
 		p.Mux = "none"
+	}
+	if p.Account != nil {
+		if err := trustPeers(p.Account.ConfigDir(home), peerDirs(p.peers, home), home); err != nil {
+			fmt.Fprintln(log, "claude-switcher: sharing session owners:", err)
+		}
 	}
 	h := currentHost(home)
 	if err = ensureServer(p.Provider, p.Model, h.getenv, log, runStart, 60*time.Second); err != nil {

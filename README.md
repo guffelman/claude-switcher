@@ -159,7 +159,7 @@ These are linked from the source config (default `~/.claude`, change it with `--
 
 `settings.json`, `CLAUDE.md`, `keybindings.json`, `agents/`, `commands/`, `hooks/`, `rules/`, `skills/`, `plugins/`, `projects/`
 
-`projects/` holds session history and per-project memory, so a conversation started under one account can be resumed under another. Pass `--no-projects` to `add` or `share` to keep it separate.
+`projects/` holds session history and per-project memory, so a conversation started under one account can be resumed under another. Claude Code normally stops such a resume to ask whether to copy the session to the new account; each launch records the logins of profiles sharing `projects/` as approved moves in the profile's `.claude.json`, the same as picking "Continue, and don't ask again", so the resume goes straight through. Pass `--no-projects` to `add` or `share` to keep it separate.
 
 Anything that already exists in the account dir is left alone. Logins and the rest of `.claude.json` are never shared, but `settings.json` is: if it holds an API key, an `apiKeyHelper` or credentials in `env`, every account gets them. Keep those in an account's own `settings.local.json` instead.
 
