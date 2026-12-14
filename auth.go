@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,14 +80,7 @@ func span(d time.Duration) string {
 // authCommand runs `claude auth <args>` as the account, with the real claude
 // binary rather than any multiplexer or backend.
 func authCommand(a Account, home string, args ...string) (*exec.Cmd, error) {
-	h := currentHost(home)
-	path, err := commandPath("claude", h)
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(path, append([]string{"auth"}, args...)...)
-	cmd.Env = envFor(a, h.environ, home)
-	return cmd, nil
+	return claudeCommand(context.Background(), a, home, append([]string{"auth"}, args...)...)
 }
 
 func fetchLogin(a Account, home string) Login {

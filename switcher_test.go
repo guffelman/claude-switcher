@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -258,5 +259,94 @@ func TestAccountForOpensAsTheSessionOwner(t *testing.T) {
 		if a.Name != c.want || st.Dir != store {
 			t.Errorf("owner %q, account %q: got %s in %s, want %s in the shared store", c.owner, c.account, a.Name, st.Dir, c.want)
 		}
+	}
+}
+
+func TestTrustPeers(t *testing.T) {
+	home := t.TempDir()
+	store := filepath.Join(home, ".claude", "projects")
+	must(t, os.MkdirAll(store, 0o700))
+	login := func(dir, state, account, org, extra string) {
+		must(t, os.MkdirAll(dir, 0o700))
+		body := `{"oauthAccount":{"accountUuid":"` + account + `","organizationUuid":"` + org + `","emailAddress":"` + account + `@x","organizationName":"` + org + ` name"}` + extra + `}`
+		must(t, os.WriteFile(state, []byte(body), 0o600))
+	}
+	personal, work, solo := filepath.Join(home, ".claude"), filepath.Join(home, ".claude-work"), filepath.Join(home, ".claude-solo")
+	login(personal, filepath.Join(home, ".claude.json"), "a-personal", "o-personal",
+		`,"knownAccounts":{"a-old":{"emailAddress":"old@x","organizations":{"o-old":"old org"}}}`)
+	login(work, filepath.Join(work, ".claude.json"), "a-work", "o-work", `,"theme":"dark"`)
+	login(solo, filepath.Join(solo, ".claude.json"), "a-solo", "o-solo", "")
+	must(t, os.Symlink(store, filepath.Join(work, "projects")))
+	must(t, os.MkdirAll(filepath.Join(solo, "projects"), 0o700))
+	peers := []string{personal, work, solo}
+
+	must(t, trustPeers(work, peers, home))
+	b, err := os.ReadFile(filepath.Join(work, ".claude.json"))
+	must(t, err)
+	var st struct {
+		Theme   string                       `json:"theme"`
+		Known   map[string]json.RawMessage   `json:"knownAccounts"`
+		Moves   map[string]bool              `json:"approvedAccountMoves"`
+		Account struct{ AccountUUID string } `json:"oauthAccount"`
+	}
+	must(t, json.Unmarshal(b, &st))
+	if st.Theme != "dark" || st.Account.AccountUUID != "a-work" {
+		t.Errorf("other state lost: %s", b)
+	}
+	for _, a := range []string{"a-personal", "a-old", "a-work"} {
+		if _, ok := st.Known[a]; !ok {
+			t.Errorf("knownAccounts lacks %s: %s", a, b)
+		}
+	}
+	if _, ok := st.Known["a-solo"]; ok {
+		t.Errorf("solo does not share history, but is known: %s", b)
+	}
+	want := map[string]bool{
+		"login:a-personal:o-personal>login:a-work:o-work": true,
+		"login:a-old:o-old>login:a-work:o-work":           true,
+	}
+	if !maps.Equal(st.Moves, want) {
+		t.Errorf("approvedAccountMoves = %v, want %v", st.Moves, want)
+	}
+
+	fi, err := os.Stat(filepath.Join(work, ".claude.json"))
+	must(t, err)
+	must(t, trustPeers(work, peers, home))
+	again, err := os.ReadFile(filepath.Join(work, ".claude.json"))
+	must(t, err)
+	fi2, _ := os.Stat(filepath.Join(work, ".claude.json"))
+	if string(again) != string(b) || !fi2.ModTime().Equal(fi.ModTime()) || fi2.Mode().Perm() != 0o600 {
+		t.Errorf("second run rewrote the state file")
+	}
+
+	must(t, trustPeers(personal, peers, home))
+	b, err = os.ReadFile(filepath.Join(home, ".claude.json"))
+	must(t, err)
+	if !strings.Contains(string(b), `"login:a-work:o-work>login:a-personal:o-personal": true`) {
+		t.Errorf("standard profile not trusted: %s", b)
+	}
+}
+
+func TestTrustPeersNullMapsAndLinkedState(t *testing.T) {
+	home := t.TempDir()
+	store := filepath.Join(home, ".claude", "projects")
+	must(t, os.MkdirAll(store, 0o700))
+	must(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"a-me","organizationUuid":"o-me"}}`), 0o600))
+	work := filepath.Join(home, ".claude-work")
+	must(t, os.MkdirAll(work, 0o700))
+	must(t, os.Symlink(store, filepath.Join(work, "projects")))
+	real := filepath.Join(home, "dotfiles", "work.json")
+	must(t, os.MkdirAll(filepath.Dir(real), 0o700))
+	must(t, os.WriteFile(real, []byte(`{"oauthAccount":{"accountUuid":"a-work","organizationUuid":"o-work"},"knownAccounts":null,"approvedAccountMoves":null}`), 0o600))
+	must(t, os.Symlink(real, filepath.Join(work, ".claude.json")))
+
+	must(t, trustPeers(work, []string{filepath.Join(home, ".claude"), work}, home))
+	if fi, err := os.Lstat(filepath.Join(work, ".claude.json")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("state file link replaced: %v", err)
+	}
+	b, err := os.ReadFile(real)
+	must(t, err)
+	if !strings.Contains(string(b), `"login:a-me:o-me>login:a-work:o-work": true`) {
+		t.Errorf("link target not updated: %s", b)
 	}
 }

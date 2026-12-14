@@ -26,6 +26,7 @@ func (c *Config) aliasesOf(profile string) []string {
 type overrides struct {
 	mux, model *string
 	safe       bool
+	rc         *bool
 }
 
 func parseOverrides(args []string, log io.Writer) (overrides, []string, error) {
@@ -35,13 +36,37 @@ func parseOverrides(args []string, log io.Writer) (overrides, []string, error) {
 	fs.Func("mux", "", func(v string) error { o.mux = &v; return nil })
 	fs.Func("model", "", func(v string) error { o.model = &v; return nil })
 	fs.BoolVar(&o.safe, "safe", false, "")
+	fs.BoolFunc("rc", "", func(string) error { o.rc = ptr(true); return nil })
+	fs.BoolFunc("no-rc", "", func(string) error { o.rc = ptr(false); return nil })
 	if err := fs.Parse(args); err != nil {
 		return o, nil, err
 	}
 	return o, fs.Args(), nil
 }
 
-// takeLaunchFlags removes --model and --safe from Claude's arguments so any
+func ptr[T any](v T) *T { return &v }
+
+// launchArgs turns run's flags back into launch options, which go after the
+// alias's own so the typed ones win.
+func (o overrides) launchArgs() []string {
+	var args []string
+	if o.model != nil {
+		args = append(args, "--model", *o.model)
+	}
+	if o.safe {
+		args = append(args, "--safe")
+	}
+	switch {
+	case o.rc == nil:
+	case *o.rc:
+		args = append(args, "--rc")
+	default:
+		args = append(args, "--no-rc")
+	}
+	return args
+}
+
+// takeLaunchFlags removes --model, --safe, --rc and --no-rc from Claude's arguments so any
 // launch, including <alias>claude, can pick the model and keep permission
 // prompts. The model then reaches the provider the way it expects.
 func takeLaunchFlags(args []string) (overrides, []string) {
@@ -54,6 +79,10 @@ func takeLaunchFlags(args []string) (overrides, []string) {
 			return o, append(rest, args[i:]...)
 		case a == "--safe":
 			o.safe = true
+		case a == "--rc":
+			o.rc = ptr(true)
+		case a == "--no-rc":
+			o.rc = ptr(false)
 		case a == "--model" && i+1 < len(args):
 			o.model = &args[i+1]
 			i++
@@ -72,6 +101,9 @@ func (o overrides) apply(p Profile) (Profile, error) {
 		p.Model = *o.model
 	}
 	p.Safe = p.Safe || o.safe
+	if o.rc != nil {
+		p.RemoteControl = *o.rc
+	}
 	if o.mux != nil {
 		if !slices.Contains(muxes, *o.mux) {
 			return p, fmt.Errorf("mux %q: use one of %s", *o.mux, strings.Join(muxes, ", "))
@@ -230,14 +262,17 @@ func addOrEdit(cfg *Config, path, home, sub, name string, fields map[string]stri
 	return nil
 }
 
-const editUsage = `usage: claude-switcher edit <profile> [--label text] [--provider p] [--model id] [--mux m]
+const editUsage = `usage: claude-switcher edit <profile> [--label text] [--provider p] [--model id] [--mux m] [--rc on|off]
 An empty value (--model "") goes back to the default. In a terminal, edit with no flags asks.`
 
 // editProfile changes a profile's label, provider, default model or multiplexer.
 func editProfile(cfg *Config, path, home string, args []string, log io.Writer) error {
-	name, fields, err := parseFields(args, log, "label", "provider", "model", "mux")
+	name, fields, err := parseFields(args, log, "label", "provider", "model", "mux", "rc")
 	if err != nil {
 		return err
+	}
+	if v, ok := fields["rc"]; ok && v != "on" && v != "off" {
+		return fmt.Errorf("--rc %q: use on or off", v)
 	}
 	if name == "" {
 		return errors.New(editUsage)
@@ -273,6 +308,8 @@ func editProfile(cfg *Config, path, home string, args []string, log io.Writer) e
 			a.Model = v
 		case "mux":
 			a.Mux = v
+		case "rc":
+			a.RemoteControl = v == "on"
 		}
 	}
 	if v, ok := fields["model"]; ok {
