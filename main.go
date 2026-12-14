@@ -17,7 +17,7 @@ const usage = `claude-switcher: run Claude Code under several profiles, each wit
 
 usage:
   claude-switcher pick [claude args]     choose a profile or alias, then run it
-  claude-switcher run [--mux m] [--model id] [--safe] <profile|alias> [claude args]
+  claude-switcher run [--mux m] [--model id] [--safe] [--rc|--no-rc] <profile|alias> [claude args]
                                           run without the menu
   claude-switcher add <name> [flags]     add a profile and set up its config dir
       --label <text>     shown in the menu, e.g. an email address
@@ -25,12 +25,13 @@ usage:
       --model <id>       default model
       --mux <m>          tmux, zellij, screen or none (default: the config's mux)
       --alias <a,b>      short names for the profile
+      --rc               start interactive sessions with Remote Control
       --dir <path>       config dir (default ~/.claude-<name>; ~/.claude is the standard one;
                          profiles may share one)
       --from <path>      config to share from (default ~/.claude)
       --no-share         don't link shared config into the new dir
       --no-projects      share config but keep this profile's session history separate
-  claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m]
+  claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m] [--rc on|off]
   claude-switcher remove <profile>       forget a profile and its aliases (its dir is kept)
   claude-switcher alias                  list aliases
   claude-switcher alias add <name> [--profile p] [--model id] [-- options]
@@ -46,14 +47,16 @@ usage:
   claude-switcher share <name> [--from <path>] [--no-projects]
                                           link shared config into an existing profile again
   claude-switcher list                   show profiles
+  claude-switcher rc [<profile> [dir] [-- options] | stop <profile> [dir]]
+                                          run claude remote-control for a profile in tmux, or list them
   claude-switcher sessions [command]     list, summarize, open, move, merge and delete sessions
                                           on every profile and configured machine (sessions help)
   claude-switcher init <shell>           shell setup: zsh, bash, sh, fish, powershell
   claude-switcher version
 
---model <id> and --safe also work among Claude's own arguments, e.g. localclaude --model qwen --safe:
---model picks the provider's model for this launch, --safe keeps permission prompts on a
-provider that skips them.
+--model <id>, --safe, --rc and --no-rc also work among Claude's own arguments, e.g.
+localclaude --model qwen --safe: --model picks the provider's model for this launch, --safe
+keeps permission prompts on a provider that skips them, --rc turns on Remote Control.
 
 Every profile and alias also gets a <name>claude command, written next to this binary
 (or to "shimDir" in the config). Multiplexers: tmux, zellij, screen, none; the config's
@@ -102,10 +105,10 @@ func run(args []string, out, log io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if p, err = o.apply(p); err != nil {
+		if p, err = (overrides{mux: o.mux}).apply(p); err != nil {
 			return err
 		}
-		return start(p, rest[1:], home, log)
+		return start(p, append(o.launchArgs(), rest[1:]...), home, log)
 	case "alias", "aliases":
 		return aliasCmd(cfg, path, home, rest, out, log)
 	case "status", "logins":
@@ -135,6 +138,8 @@ func run(args []string, out, log io.Writer) error {
 			fmt.Fprintf(out, "%d) %-14s %-32s %-20s %s\n", i+1, a.Name, a.Label, strings.Join(cfg.aliasesOf(a.Name), " "), a.ConfigDir(home))
 		}
 		return nil
+	case "rc":
+		return rcCmd(cfg, home, rest, out)
 	case "sessions":
 		return sessionsCmd(cfg, home, rest, out, log)
 	case "pane-exec":
@@ -213,7 +218,7 @@ func start(p Profile, args []string, home string, log io.Writer) error {
 		if !slices.Contains(muxes, m) {
 			return fmt.Errorf("CLAUDE_SWITCHER_MUX=%s: use one of %s", m, strings.Join(muxes, ", "))
 		}
-		p.Mux = m
+		p.Mux, p.MuxSet = m, true
 	}
 	p, args, err := p.withLaunchArgs(args)
 	if err != nil {
@@ -249,28 +254,40 @@ func execPlan(pl plan) error {
 	default:
 		return launch(pl.Path, pl.Args, pl.Env)
 	}
-	f, err := os.CreateTemp("", "claude-switcher-*")
+	file, err := writeTemp(content)
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(content)
-	f.Close()
 	if pl.Layout != "" {
-		args = append(slices.Clone(args), f.Name())
+		args = append(slices.Clone(args), file)
 	} else {
 		args = slices.Clone(args)
-		args[slices.Index(args, envFileArg)] = f.Name()
+		args[slices.Index(args, envFileArg)] = file
 	}
-	code := 0
-	if err == nil {
-		code, err = runChild(pl.Path, args, pl.Env)
-	}
-	os.Remove(f.Name())
+	code, err := runChild(pl.Path, args, pl.Env)
+	os.Remove(file)
 	if err != nil {
 		return err
 	}
 	os.Exit(code)
 	return nil
+}
+
+// writeTemp writes content to a new file only this user can read.
+func writeTemp(content string) (string, error) {
+	f, err := os.CreateTemp("", "claude-switcher-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // paneExec runs inside a new tmux pane: it takes the launch environment from
@@ -302,6 +319,7 @@ func add(cfg *Config, path, home string, args []string, log io.Writer) error {
 	from := fs.String("from", "~/.claude", "")
 	noShare := fs.Bool("no-share", false, "")
 	noProjects := fs.Bool("no-projects", false, "")
+	rc := fs.Bool("rc", false, "")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -312,7 +330,7 @@ func add(cfg *Config, path, home string, args []string, log io.Writer) error {
 	if *provider == defaultProvider {
 		*provider = ""
 	}
-	a := Account{Name: args[0], Label: *label, Dir: *dir, Provider: *provider, Model: *model, Mux: *mux}
+	a := Account{Name: args[0], Label: *label, Dir: *dir, Provider: *provider, Model: *model, Mux: *mux, RemoteControl: *rc}
 	if err := cfg.Add(a); err != nil {
 		return err
 	}

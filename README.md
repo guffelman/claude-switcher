@@ -57,8 +57,8 @@ Every profile and alias also gets a `<name>claude` command, written as a small s
 | --- | --- |
 | `claude [args]` | menu, then Claude as that profile or alias |
 | `workclaude [args]`, `wclaude [args]` | Claude as `work`, no menu (one per profile and alias) |
-| `claude-switcher run [--mux m] [--model id] [--safe] <name> [args]` | same, by profile, alias or menu number |
-| `claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m]` | change a profile; with no flags, in a terminal, pick from lists |
+| `claude-switcher run [--mux m] [--model id] [--safe] [--rc\|--no-rc] <name> [args]` | same, by profile, alias or menu number |
+| `claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m] [--rc on\|off]` | change a profile; with no flags, in a terminal, pick from lists |
 | `claude-switcher alias [add\|edit\|remove] <name>` | manage aliases (below); with no arguments, list them |
 | `claude-switcher status` | every profile's login, plan and when the login expires |
 | `claude-switcher login <profile>`, `logout <profile>` | sign a profile in or out (`claude auth login` as that profile; `--console`, `--sso` and `--email` pass through) |
@@ -144,6 +144,14 @@ claude-switcher model
 `"mux"` in the config sets the default: `tmux`, `zellij`, `screen` or `none` (the default). A profile can set its own, `tab` in the menu changes it for one launch, and `CLAUDE_SWITCHER_MUX` or `run --mux` overrides both. claude-switcher never installs one: if the chosen multiplexer is missing, inside a session of the same multiplexer, without a terminal, or for one-shot flags such as `-p`, Claude runs directly.
 
 Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another profile's `CLAUDE_CONFIG_DIR`). The environment travels in a private temporary file that the pane reads and deletes, never on a command line where `ps` would show it.
+
+## Remote Control
+
+Claude Code's Remote Control lets you drive a session on this computer from claude.ai/code or the Claude app. It needs a Claude account login, so it applies only to profiles on the `claude` provider; on a local provider claude-switcher says so and launches without it.
+
+`add --rc` or `edit <profile> --rc on` turns it on for every interactive launch of a profile; `--rc` among an alias's options turns it on for that alias, and `--rc` or `--no-rc` at launch decides for one run. Claude then starts with `--remote-control <dir>`. Unless a multiplexer was picked for the launch, such a session runs in tmux, so it keeps going when you close the terminal; the sessions browser reattaches to it.
+
+`claude-switcher rc <profile> [dir]` runs a Remote Control server, `claude remote-control`, in a detached tmux session named `rc-<profile>-<dir>`, from which you can start new sessions in that directory from your phone. Options after `--` go to `claude remote-control` (`-- --spawn worktree`). `claude-switcher rc` lists running servers and `rc stop <profile> [dir]` ends one. Run `claude` once in a directory you have not trusted yet, or attach to the server's tmux session to answer the trust question. Servers do not survive a reboot.
 
 ## What is shared
 

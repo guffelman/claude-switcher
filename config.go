@@ -22,6 +22,8 @@ type Account struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Mux      string `json:"mux,omitempty"`
+	// RemoteControl starts interactive sessions with Claude's Remote Control.
+	RemoteControl bool `json:"remoteControl,omitempty"`
 	// Aliases is the old per-account form, read only; LoadConfig moves it to Config.Aliases.
 	Aliases []string `json:"aliases,omitempty"`
 }
