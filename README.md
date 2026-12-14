@@ -205,9 +205,12 @@ claude-switcher sessions mv <ref> <dir> [--machine m] [--copy]
 claude-switcher sessions merge <ref> <ref>... [--account a] [--dir d]
 claude-switcher sessions rm <ref>
 claude-switcher sessions digest <ref>
+claude-switcher sessions prune [--days n] [--yes]
 ```
 
 Sessions open in a running `claude` cannot be trashed or moved, since Claude keeps writing to them. Opening one that runs in a tmux session on this machine attaches to that session (`enter` here, `w` in a new Ghostty window, switching client when already inside tmux) instead of resuming a second copy; opening one that runs outside tmux asks first (`--force` on the command line). Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
+
+`prune` clears Remote Control and claude.ai/code of sessions nobody is attached to. For every logged-in profile it lists the claude.ai sessions still marked active, not connected, and quiet for `--days` (default 3), plus finished background sessions on this Mac, then asks before archiving them in claude.ai and running `claude rm` on the background ones. Archived sessions can be restored in claude.ai, and local transcripts stay, so `claude --resume` still finds them. Sessions still running here are counted, never stopped. A profile whose login token has expired is skipped until it is started once. The claude.ai calls are the ones Claude Code itself makes, not a published API, so a Claude Code update may change them.
 
 `list --json` prints one JSON object per line: `session` events as sessions are found, `summary` events as summaries finish (`stale` marks an older summary of a session that has changed since), `error`, `status`, `listed` once every machine has answered, and `done`. Other clients can run it over ssh.
 
