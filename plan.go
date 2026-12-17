@@ -252,6 +252,7 @@ func tmuxArgs(pl plan, name string, h host) []string {
 		"set-option", "-s", "extended-keys", "on", ";",
 		"set-option", "-s", "extended-keys-format", "csi-u", ";",
 		"set-option", "-s", "terminal-features[90]", "xterm*:extkeys", ";",
+		"set-option", "-s", "focus-events", "on", ";",
 		"new-session", "-s", name, "-c", strings.ReplaceAll(h.cwd, "#", "##"),
 		tmuxLiteral(h.exe), "pane-exec", envFileArg, tmuxLiteral(pl.Path),
 	}
@@ -261,6 +262,7 @@ func tmuxArgs(pl plan, name string, h host) []string {
 	return append(args, ";",
 		"set-option", "status", "off", ";",
 		"set-option", "mouse", "on", ";",
+		"set-option", "-w", "allow-passthrough", "on", ";",
 		"set-option", "history-limit", "50000", ";",
 		"set-option", "prefix", "C-a", ";",
 		"bind-key", "C-a", "send-prefix", ";",

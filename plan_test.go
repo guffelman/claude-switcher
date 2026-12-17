@@ -143,6 +143,12 @@ func TestPlanMux(t *testing.T) {
 		t.Errorf("environment values must stay off the tmux command line: %q", pl.Args)
 	}
 
+	for _, want := range []string{"set-option -s focus-events on ;", "set-option -w allow-passthrough on"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("images need %q: %q", want, pl.Args)
+		}
+	}
+
 	p.Mux = "screen"
 	pl, _ = planLaunch(p, nil, testHost())
 	if pl.Path != "/bin/screen" || !slices.Equal(pl.Args[:3], []string{"-S", "claude-my-project-42", "/bin/claude"}) {

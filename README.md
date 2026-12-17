@@ -145,6 +145,17 @@ claude-switcher model
 
 Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another profile's `CLAUDE_CONFIG_DIR`). The environment travels in a private temporary file that the pane reads and deletes, never on a command line where `ps` would show it.
 
+### Images in replies
+
+The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty on macOS. Clicking a picture opens it in Preview. Install it once:
+
+```
+claude plugin marketplace add /path/to/claude-switcher
+claude plugin install inline-images@claude-switcher
+```
+
+tmux sessions started by claude-switcher turn on `allow-passthrough` and `focus-events`, which the pictures need. With `allow-passthrough`, programs in the session can send escape sequences straight to the terminal. A session started before this needs both options set, a detach and attach, and a restart of Claude.
+
 ## Remote Control
 
 Claude Code's Remote Control lets you drive a session on this computer from claude.ai/code or the Claude app. It needs a Claude account login, so it applies only to profiles on the `claude` provider; on a local provider claude-switcher says so and launches without it.
