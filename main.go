@@ -144,6 +144,8 @@ func run(args []string, out, log io.Writer) error {
 		return rcCmd(cfg, home, rest, out)
 	case "sessions":
 		return sessionsCmd(cfg, home, rest, out, log)
+	case "png-palette":
+		return pngPalette(rest)
 	case "pane-exec":
 		return paneExec(rest)
 	case "rpc":
