@@ -24,9 +24,9 @@ func (c *Config) aliasesOf(profile string) []string {
 
 // overrides are the per-launch flags: run's own, or --model and --safe given among Claude's arguments.
 type overrides struct {
-	mux, model *string
-	safe       bool
-	rc         *bool
+	mux, model, task *string
+	safe             bool
+	rc               *bool
 }
 
 func parseOverrides(args []string, log io.Writer) (overrides, []string, error) {
@@ -35,6 +35,7 @@ func parseOverrides(args []string, log io.Writer) (overrides, []string, error) {
 	fs.SetOutput(log)
 	fs.Func("mux", "", func(v string) error { o.mux = &v; return nil })
 	fs.Func("model", "", func(v string) error { o.model = &v; return nil })
+	fs.Func("task", "", func(v string) error { o.task = &v; return nil })
 	fs.BoolVar(&o.safe, "safe", false, "")
 	fs.BoolFunc("rc", "", func(string) error { o.rc = ptr(true); return nil })
 	fs.BoolFunc("no-rc", "", func(string) error { o.rc = ptr(false); return nil })
@@ -53,6 +54,9 @@ func (o overrides) launchArgs() []string {
 	if o.model != nil {
 		args = append(args, "--model", *o.model)
 	}
+	if o.task != nil {
+		args = append(args, "--task", *o.task)
+	}
 	if o.safe {
 		args = append(args, "--safe")
 	}
@@ -66,7 +70,7 @@ func (o overrides) launchArgs() []string {
 	return args
 }
 
-// takeLaunchFlags removes --model, --safe, --rc and --no-rc from Claude's arguments so any
+// takeLaunchFlags removes --model, --task, --safe, --rc and --no-rc from Claude's arguments so any
 // launch, including <alias>claude, can pick the model and keep permission
 // prompts. The model then reaches the provider the way it expects.
 func takeLaunchFlags(args []string) (overrides, []string) {
@@ -89,6 +93,12 @@ func takeLaunchFlags(args []string) (overrides, []string) {
 		case strings.HasPrefix(a, "--model="):
 			v := strings.TrimPrefix(a, "--model=")
 			o.model = &v
+		case a == "--task" && i+1 < len(args):
+			o.task = &args[i+1]
+			i++
+		case strings.HasPrefix(a, "--task="):
+			v := strings.TrimPrefix(a, "--task=")
+			o.task = &v
 		default:
 			rest = append(rest, a)
 		}

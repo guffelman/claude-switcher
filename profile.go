@@ -48,6 +48,7 @@ type Profile struct {
 	// Args are the alias's own options; models are the config's short model names.
 	Args   []string
 	models map[string]string
+	tasks  string
 	// peers are every configured account, whose logins this one may share history with.
 	peers []Account
 	// MuxSet marks a multiplexer chosen for this launch, which outranks CLAUDE_SWITCHER_MUX.
@@ -134,7 +135,7 @@ func (c *Config) Profile(choice string) (Profile, error) {
 	if !ok {
 		return Profile{}, fmt.Errorf("%s: no provider %q", a.Name, a.Provider)
 	}
-	p := Profile{Name: a.Name, Account: a, Provider: b, Model: cmp.Or(a.Model, b.Model), Mux: cmp.Or(a.Mux, c.Mux, "none"), RemoteControl: a.RemoteControl, models: c.Models, peers: c.Accounts}
+	p := Profile{Name: a.Name, Account: a, Provider: b, Model: cmp.Or(a.Model, b.Model), Mux: cmp.Or(a.Mux, c.Mux, "none"), RemoteControl: a.RemoteControl, models: c.Models, tasks: c.tasks, peers: c.Accounts}
 	if al := c.alias(choice); al != nil {
 		p.Name = al.Name
 		p.Model = cmp.Or(al.Model, p.Model)
@@ -154,6 +155,13 @@ func (p Profile) withLaunchArgs(args []string) (Profile, []string, error) {
 	}
 	if full, ok := p.models[p.Model]; ok {
 		p.Model = full
+	}
+	if o.task != nil {
+		task, err := taskArgs(p.tasks, *o.task)
+		if err != nil {
+			return p, nil, err
+		}
+		rest = append(task, rest...)
 	}
 	return p, rest, nil
 }

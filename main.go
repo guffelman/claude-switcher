@@ -17,7 +17,7 @@ const usage = `claude-switcher: run Claude Code under several profiles, each wit
 
 usage:
   claude-switcher pick [claude args]     choose a profile or alias, then run it
-  claude-switcher run [--mux m] [--model id] [--safe] [--rc|--no-rc] <profile|alias> [claude args]
+  claude-switcher run [--mux m] [--model id] [--task t] [--safe] [--rc|--no-rc] <profile|alias> [claude args]
                                           run without the menu
   claude-switcher add <name> [flags]     add a profile and set up its config dir
       --label <text>     shown in the menu, e.g. an email address
@@ -54,9 +54,11 @@ usage:
   claude-switcher init <shell>           shell setup: zsh, bash, sh, fish, powershell
   claude-switcher version
 
---model <id>, --safe, --rc and --no-rc also work among Claude's own arguments, e.g.
+--model <id>, --task <name>, --safe, --rc and --no-rc also work among Claude's own arguments, e.g.
 localclaude --model qwen --safe: --model picks the provider's model for this launch, --safe
 keeps permission prompts on a provider that skips them, --rc turns on Remote Control.
+--task web loads tasks/web.json as settings and tasks/web.md as instructions, from the folder
+the config file is in.
 
 Every profile and alias also gets a <name>claude command, written next to this binary
 (or to "shimDir" in the config). Multiplexers: tmux, zellij, screen, none; the config's

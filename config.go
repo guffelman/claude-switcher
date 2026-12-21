@@ -37,6 +37,8 @@ type Config struct {
 	Models   map[string]string `json:"models,omitempty"`
 	ShimDir  string            `json:"shimDir,omitempty"`
 	Sessions SessionConfig     `json:"sessions,omitzero"`
+	// tasks is the folder of task files, next to the config file.
+	tasks string
 }
 
 // SessionConfig is read by the sessions command.
@@ -89,7 +91,7 @@ func configPath() (string, error) {
 }
 
 func LoadConfig(path string) (*Config, error) {
-	cfg := &Config{}
+	cfg := &Config{tasks: filepath.Join(filepath.Dir(path), "tasks")}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return cfg, nil

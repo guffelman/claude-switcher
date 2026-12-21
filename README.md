@@ -128,6 +128,18 @@ claude-switcher alias edit abl --            # clear the options
 
 In a terminal, `add` and `edit` ask for anything you leave out: pick the profile and the model (listed from the profile's provider) from filterable lists. Adding a name that exists, or editing or removing one that does not, is an error that names the closest match.
 
+## Tasks
+
+A task is a set of options for one kind of work, usable with any profile or alias. Put `<name>.json` (Claude Code settings, for example which plugins are on) and `<name>.md` (instructions added to the system prompt) in `~/.config/claude-switcher/tasks`; either one is enough.
+
+```
+claude --task web
+workclaude --task web
+claude-switcher alias add web --profile work -- --task web
+```
+
+This keeps the shared `CLAUDE.md` and plugin list short: turn a plugin off in `settings.json` and on in the tasks that need it.
+
 ## Model names
 
 Short names for long model ids work anywhere a model is given: `--model`, an alias's or profile's model, or an alias's options.
