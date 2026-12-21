@@ -46,6 +46,7 @@ type SessionConfig struct {
 	Model    ModelConfig `json:"model,omitzero"`
 	Machines []Machine   `json:"machines,omitempty"`
 	Stores   []string    `json:"stores,omitempty"`
+	Ignore   []string    `json:"ignore,omitempty"`
 }
 
 // ModelConfig picks the summarizer. Provider is apple (default), openai or anthropic.

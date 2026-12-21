@@ -126,7 +126,19 @@ func (e *engine) strayStores() []string {
 	var f strayFile
 	b, _ := os.ReadFile(filepath.Join(e.cacheDir, "stores.json"))
 	json.Unmarshal(b, &f)
-	return f.Dirs
+	return slices.DeleteFunc(f.Dirs, e.ignored)
+}
+
+// ignored reports whether dir is one of the config's ignored dirs or inside one.
+func (e *engine) ignored(dir string) bool {
+	return slices.ContainsFunc(e.cfg.Sessions.Ignore, func(ig string) bool {
+		ig = expandHome(ig, e.home)
+		if real, err := filepath.EvalSymlinks(ig); err == nil {
+			ig = real
+		}
+		rel, err := filepath.Rel(ig, dir)
+		return err == nil && filepath.IsLocal(rel)
+	})
 }
 
 func (e *engine) strayStale() bool {
