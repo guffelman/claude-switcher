@@ -22,6 +22,8 @@ type Account struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Mux      string `json:"mux,omitempty"`
+	// RemoteControl starts interactive sessions with Claude's Remote Control.
+	RemoteControl bool `json:"remoteControl,omitempty"`
 	// Aliases is the old per-account form, read only; LoadConfig moves it to Config.Aliases.
 	Aliases []string `json:"aliases,omitempty"`
 }
@@ -35,6 +37,8 @@ type Config struct {
 	Models   map[string]string `json:"models,omitempty"`
 	ShimDir  string            `json:"shimDir,omitempty"`
 	Sessions SessionConfig     `json:"sessions,omitzero"`
+	// tasks is the folder of task files, next to the config file.
+	tasks string
 }
 
 // SessionConfig is read by the sessions command.
@@ -42,6 +46,7 @@ type SessionConfig struct {
 	Model    ModelConfig `json:"model,omitzero"`
 	Machines []Machine   `json:"machines,omitempty"`
 	Stores   []string    `json:"stores,omitempty"`
+	Ignore   []string    `json:"ignore,omitempty"`
 }
 
 // ModelConfig picks the summarizer. Provider is apple (default), openai or anthropic.
@@ -87,7 +92,7 @@ func configPath() (string, error) {
 }
 
 func LoadConfig(path string) (*Config, error) {
-	cfg := &Config{}
+	cfg := &Config{tasks: filepath.Join(filepath.Dir(path), "tasks")}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return cfg, nil

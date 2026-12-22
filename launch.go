@@ -4,6 +4,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/charmbracelet/x/term"
 )
 
 const configVar = "CLAUDE_CONFIG_DIR"
@@ -40,6 +42,5 @@ func envFor(a Account, environ []string, home string) []string {
 }
 
 func isTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(f.Fd())
 }

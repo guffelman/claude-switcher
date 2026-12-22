@@ -1,0 +1,11 @@
+{
+  "name": "claude-switcher",
+  "owner": { "name": "guffelman" },
+  "plugins": [
+    {
+      "name": "inline-images",
+      "source": "./mods/inline-images",
+      "description": "Draws the images a reply names under the reply"
+    }
+  ]
+}

@@ -33,6 +33,9 @@ const sessionsUsage = `usage: claude-switcher sessions [command]
   merge <ref> <ref>... [--account a] [--dir d]
                                   start a new session seeded with the others' context
   digest <ref> [--budget bytes]   print the condensed transcript the model reads
+  prune [--days n] [--yes]        archive claude.ai sessions idle n days (default 3) on every
+                                  profile, so Remote Control stops listing them, and remove
+                                  finished background sessions here; transcripts are kept
 
 <ref> is a session id or a unique prefix of one, optionally machine:id.
 `
@@ -107,6 +110,8 @@ func sessionsCmd(cfg *Config, home string, args []string, out, log io.Writer) er
 			fmt.Fprintln(out, id)
 		}
 		return err
+	case "prune":
+		return pruneCmd(ctx, e, rest, os.Stdin, out)
 	case "help", "-h", "--help":
 		_, err := io.WriteString(out, sessionsUsage)
 		return err

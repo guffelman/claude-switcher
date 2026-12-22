@@ -84,8 +84,38 @@ func planLaunch(p Profile, args []string, h host) (plan, error) {
 	if b.API == "" && p.Model != "" && command == "claude" {
 		pre = append(pre, "--model", p.Model)
 	}
-	pl := plan{Path: path, Args: append(pre, args...), Env: env}
-	return wrapMux(pl, p.Mux, h), nil
+	mux, warn := p.Mux, ""
+	if p.RemoteControl && !scripted(args) {
+		switch {
+		case !remoteCapable(b):
+			warn = "remote control needs a Claude account; skipped for provider " + b.Name
+		case !typedRemote(args):
+			pre = append(pre, "--remote-control", filepath.Base(h.cwd))
+		}
+		if remoteCapable(b) && mux == "none" && !p.MuxSet {
+			mux = "tmux"
+		}
+	}
+	pl := wrapMux(plan{Path: path, Args: append(pre, args...), Env: env}, mux, h)
+	if warn != "" {
+		pl.Warn = strings.TrimPrefix(pl.Warn+"; "+warn, "; ")
+	}
+	return pl, nil
+}
+
+func runsClaude(b Provider) bool {
+	return strings.TrimSuffix(filepath.Base(cmp.Or(b.Command, "claude")), ".exe") == "claude"
+}
+
+// remoteCapable says whether a provider signs in to claude.ai, which Remote Control needs.
+func remoteCapable(b Provider) bool {
+	return b.API == "" && runsClaude(b)
+}
+
+func typedRemote(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--remote-control" || strings.HasPrefix(a, "--remote-control=")
+	})
 }
 
 func commandPath(command string, h host) (string, error) {
@@ -113,7 +143,7 @@ func profileEnv(p Profile, h host) []string {
 	var unset []string
 
 	configVar := b.ConfigVar
-	if configVar == "" && strings.TrimSuffix(filepath.Base(cmp.Or(b.Command, "claude")), ".exe") == "claude" {
+	if configVar == "" && runsClaude(b) {
 		configVar = "CLAUDE_CONFIG_DIR"
 	}
 	if p.Account != nil && configVar != "" {
@@ -222,6 +252,7 @@ func tmuxArgs(pl plan, name string, h host) []string {
 		"set-option", "-s", "extended-keys", "on", ";",
 		"set-option", "-s", "extended-keys-format", "csi-u", ";",
 		"set-option", "-s", "terminal-features[90]", "xterm*:extkeys", ";",
+		"set-option", "-s", "focus-events", "on", ";",
 		"new-session", "-s", name, "-c", strings.ReplaceAll(h.cwd, "#", "##"),
 		tmuxLiteral(h.exe), "pane-exec", envFileArg, tmuxLiteral(pl.Path),
 	}
@@ -231,6 +262,7 @@ func tmuxArgs(pl plan, name string, h host) []string {
 	return append(args, ";",
 		"set-option", "status", "off", ";",
 		"set-option", "mouse", "on", ";",
+		"set-option", "-w", "allow-passthrough", "on", ";",
 		"set-option", "history-limit", "50000", ";",
 		"set-option", "prefix", "C-a", ";",
 		"bind-key", "C-a", "send-prefix", ";",

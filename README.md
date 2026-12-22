@@ -57,8 +57,8 @@ Every profile and alias also gets a `<name>claude` command, written as a small s
 | --- | --- |
 | `claude [args]` | menu, then Claude as that profile or alias |
 | `workclaude [args]`, `wclaude [args]` | Claude as `work`, no menu (one per profile and alias) |
-| `claude-switcher run [--mux m] [--model id] [--safe] <name> [args]` | same, by profile, alias or menu number |
-| `claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m]` | change a profile; with no flags, in a terminal, pick from lists |
+| `claude-switcher run [--mux m] [--model id] [--safe] [--rc\|--no-rc] <name> [args]` | same, by profile, alias or menu number |
+| `claude-switcher edit <profile> [--label t] [--provider p] [--model id] [--mux m] [--rc on\|off]` | change a profile; with no flags, in a terminal, pick from lists |
 | `claude-switcher alias [add\|edit\|remove] <name>` | manage aliases (below); with no arguments, list them |
 | `claude-switcher status` | every profile's login, plan and when the login expires |
 | `claude-switcher login <profile>`, `logout <profile>` | sign a profile in or out (`claude auth login` as that profile; `--console`, `--sso` and `--email` pass through) |
@@ -128,6 +128,18 @@ claude-switcher alias edit abl --            # clear the options
 
 In a terminal, `add` and `edit` ask for anything you leave out: pick the profile and the model (listed from the profile's provider) from filterable lists. Adding a name that exists, or editing or removing one that does not, is an error that names the closest match.
 
+## Tasks
+
+A task is a set of options for one kind of work, usable with any profile or alias. Put `<name>.json` (Claude Code settings, for example which plugins are on) and `<name>.md` (instructions added to the system prompt) in `~/.config/claude-switcher/tasks`; either one is enough.
+
+```
+claude --task web
+workclaude --task web
+claude-switcher alias add web --profile work -- --task web
+```
+
+This keeps the shared `CLAUDE.md` and plugin list short: turn a plugin off in `settings.json` and on in the tasks that need it.
+
 ## Model names
 
 Short names for long model ids work anywhere a model is given: `--model`, an alias's or profile's model, or an alias's options.
@@ -145,13 +157,32 @@ claude-switcher model
 
 Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another profile's `CLAUDE_CONFIG_DIR`). The environment travels in a private temporary file that the pane reads and deletes, never on a command line where `ps` would show it.
 
+### Images in replies
+
+The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. Install it once:
+
+```
+claude plugin marketplace add /path/to/claude-switcher
+claude plugin install inline-images@claude-switcher
+```
+
+tmux sessions started by claude-switcher turn on `allow-passthrough` and `focus-events`, which the pictures need. With `allow-passthrough`, programs in the session can send escape sequences straight to the terminal. A session started before this needs both options set, a detach and attach, and a restart of Claude.
+
+## Remote Control
+
+Claude Code's Remote Control lets you drive a session on this computer from claude.ai/code or the Claude app. It needs a Claude account login, so it applies only to profiles on the `claude` provider; on a local provider claude-switcher says so and launches without it.
+
+`add --rc` or `edit <profile> --rc on` turns it on for every interactive launch of a profile; `--rc` among an alias's options turns it on for that alias, and `--rc` or `--no-rc` at launch decides for one run. Claude then starts with `--remote-control <dir>`. Unless a multiplexer was picked for the launch, such a session runs in tmux, so it keeps going when you close the terminal; the sessions browser reattaches to it.
+
+`claude-switcher rc <profile> [dir]` runs a Remote Control server, `claude remote-control`, in a detached tmux session named `rc-<profile>-<dir>`, from which you can start new sessions in that directory from your phone. Options after `--` go to `claude remote-control` (`-- --spawn worktree`). `claude-switcher rc` lists running servers and `rc stop <profile> [dir]` ends one. Run `claude` once in a directory you have not trusted yet, or attach to the server's tmux session to answer the trust question. Servers do not survive a reboot.
+
 ## What is shared
 
 These are linked from the source config (default `~/.claude`, change it with `--from`):
 
 `settings.json`, `CLAUDE.md`, `keybindings.json`, `agents/`, `commands/`, `hooks/`, `rules/`, `skills/`, `plugins/`, `projects/`
 
-`projects/` holds session history and per-project memory, so a conversation started under one account can be resumed under another. Pass `--no-projects` to `add` or `share` to keep it separate.
+`projects/` holds session history and per-project memory, so a conversation started under one account can be resumed under another. Claude Code normally stops such a resume to ask whether to copy the session to the new account; each launch records the logins of profiles sharing `projects/` as approved moves in the profile's `.claude.json`, the same as picking "Continue, and don't ask again", so the resume goes straight through. Pass `--no-projects` to `add` or `share` to keep it separate.
 
 Anything that already exists in the account dir is left alone. Logins and the rest of `.claude.json` are never shared, but `settings.json` is: if it holds an API key, an `apiKeyHelper` or credentials in `env`, every account gets them. Keep those in an account's own `settings.local.json` instead.
 
@@ -197,9 +228,12 @@ claude-switcher sessions mv <ref> <dir> [--machine m] [--copy]
 claude-switcher sessions merge <ref> <ref>... [--account a] [--dir d]
 claude-switcher sessions rm <ref>
 claude-switcher sessions digest <ref>
+claude-switcher sessions prune [--days n] [--yes]
 ```
 
 Sessions open in a running `claude` cannot be trashed or moved, since Claude keeps writing to them. Opening one that runs in a tmux session on this machine attaches to that session (`enter` here, `w` in a new Ghostty window, switching client when already inside tmux) instead of resuming a second copy; opening one that runs outside tmux asks first (`--force` on the command line). Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
+
+`prune` clears Remote Control and claude.ai/code of sessions nobody is attached to. For every logged-in profile it lists the claude.ai sessions still marked active, not connected, and quiet for `--days` (default 3), plus finished background sessions on this Mac, then asks before archiving them in claude.ai and running `claude rm` on the background ones. Archived sessions can be restored in claude.ai, and local transcripts stay, so `claude --resume` still finds them. Sessions still running here are counted, never stopped. A profile whose login token has expired is skipped until it is started once. The claude.ai calls are the ones Claude Code itself makes, not a published API, so a Claude Code update may change them.
 
 `list --json` prints one JSON object per line: `session` events as sessions are found, `summary` events as summaries finish (`stale` marks an older summary of a session that has changed since), `error`, `status`, `listed` once every machine has answered, and `done`. Other clients can run it over ssh.
 
@@ -225,10 +259,13 @@ A machine needs `claude-switcher` installed and ssh key access. Its sessions are
   "sessions": {
     "model": { "provider": "openai", "baseURL": "http://localhost:11434/v1", "model": "qwen3:8b" },
     "machines": [ { "name": "desktop", "ssh": "me@desktop.lan", "command": "~/.local/bin/claude-switcher" } ],
-    "stores": [ "~/work/tool/config/projects" ]
+    "stores": [ "~/work/tool/config/projects" ],
+    "ignore": [ "~/.other-tool" ]
   }
 }
 ```
+
+`ignore` hides session stores found under those folders, such as another app's. Stores of your own profiles and those in `stores` are always listed.
 
 ## Configuration
 

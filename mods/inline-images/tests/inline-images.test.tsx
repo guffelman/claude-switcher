@@ -1,0 +1,187 @@
+import { expect, test } from 'claude-code/testing'
+
+import { imagePaths } from '../hooks/paths'
+
+const paths = (text: string) => imagePaths(text, '/work', '/home/me')
+
+const SEEN = { first: 0, last: 20, of: 21 }
+
+const reply = (text: string, onScreen: typeof SEEN | null | undefined = SEEN) =>
+  ({
+    plugin: 'inline-images',
+    component: 'AssistantMessage',
+    surface: 'terminal',
+    requestId: 'reply',
+    viewport: { columns: 100, rows: 40 },
+    props: { text, isFirstOfReply: true, onScreen },
+  }) as const
+
+test('finds the ways a reply writes a path', async () => {
+  expect(paths('Saved /tmp/a.png.')).toEqual(['/tmp/a.png'])
+  expect(paths('see `/tmp/Screen Shot 1.png` and "out/b.JPG"')).toEqual(['/tmp/Screen Shot 1.png', '/work/out/b.JPG'])
+  expect(paths('[chart](./c%20d.webp) **~/e.heic**')).toEqual(['/work/c d.webp', '/home/me/e.heic'])
+  expect(paths('file:///tmp/f%20g.gif')).toEqual(['/tmp/f g.gif'])
+  expect(paths('- /tmp/a.png\n- /tmp/a.png\n- /tmp/b.png')).toEqual(['/tmp/a.png', '/tmp/b.png'])
+})
+
+test('leaves web addresses and other files alone', async () => {
+  expect(paths('https://x.dev/a.png [b](https://x.dev/b.png) `https://x.dev/c.png`')).toEqual([])
+  expect(paths('main.go a.png.bak /tmp/png notes.md')).toEqual([])
+})
+
+test('draws a picture that opens in Preview', async ($, on) => {
+  const ran: string[][] = []
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 900, mtimeMs: 1, isLink: false, version: 1 } }))
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const stdout = e.argv.includes('-g') ? '  pixelWidth: 1600\n  pixelHeight: 1700\n' : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  const ui = await $.ui.mount(reply('Saved /tmp/a.png'))
+  const image = await ui.find({ type: 'Image' })
+  expect(image?.props).toMatchObject({ alt: 'a.png', columns: 40, rows: 20 })
+  await ui.press({ key: '/tmp/a.png' })
+  expect(ran.at(-1)).toEqual(['/usr/bin/open', '-a', 'Preview', '/tmp/a.png'])
+  await ui.unmount()
+})
+
+test('turns a portrait phone photo upright', async ($, on) => {
+  const ran: string[][] = []
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 900, mtimeMs: 1, isLink: false, version: 1 } }))
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const stdout = e.argv[0] === '/usr/bin/osascript' ? '6\n' : e.argv.includes('-g') ? '  pixelWidth: 1700\n  pixelHeight: 1600\n' : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  const ui = await $.ui.mount(reply('Saved /tmp/a.jpg'))
+  const image = await ui.find({ type: 'Image' })
+  expect(image?.props).toMatchObject({ alt: 'a.jpg', columns: 40, rows: 20 })
+  expect(ran.some(argv => argv.join(' ').includes('-r 90'))).toBe(true)
+  await ui.unmount()
+})
+
+test('a missing file draws nothing extra', async ($, on) => {
+  on('env.get', () => ({ value: '/home/me' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', () => {
+    throw new Error('fs.stat failed: ENOENT')
+  })
+
+  const ui = await $.ui.mount(reply('Saved /tmp/gone.png'))
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a reply off screen keeps its room and sends no picture', async ($, on) => {
+  const ran: string[][] = []
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 900, mtimeMs: 2, isLink: false, version: 1 } }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: '  pixelWidth: 1600\n  pixelHeight: 1700\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  const ui = await $.ui.mount(reply('Saved /tmp/off.png', null))
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  const room = await ui.find({ type: 'Box', key: 'room:/tmp/off.png' })
+  expect(room?.props).toMatchObject({ width: 40, height: 20 })
+  expect(ran.some(argv => argv.includes('--out'))).toBe(false)
+  await ui.unmount()
+})
+
+test('a picture over its share is made smaller until it fits', async ($, on) => {
+  const sides: number[] = []
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', (_, e) => {
+    const side = sides.at(-1) ?? 0
+    return { value: { kind: 'file', size: e.path.includes('claude-inline-') ? side * side : 900, mtimeMs: 3, isLink: false, version: 1 } }
+  })
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    const at = e.argv.indexOf('-Z')
+    if (at > 0) sides.push(Number(e.argv[at + 1]))
+    return { value: { exitCode: 0, stdout: '  pixelWidth: 780\n  pixelHeight: 3000\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  const ui = await $.ui.mount(reply('Saved /tmp/tall.png'))
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(sides[0]).toBe(680)
+  expect((sides.at(-1) ?? 0) ** 2).toBeLessThanOrEqual(100_000)
+  expect(sides.length).toBeLessThanOrEqual(3)
+  await ui.unmount()
+})
+
+const shrinking = (on: Parameters<Parameters<typeof test>[1]>[1], mtimeMs: number, palette: () => number) => {
+  const ran: string[][] = []
+  let size = 0
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', (_, e) => ({ value: { kind: 'file', size: e.path.includes('claude-inline-') ? size : 900, mtimeMs, isLink: false, version: 1 } }))
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const at = e.argv.indexOf('-Z')
+    if (at > 0) size = Number(e.argv[at + 1]) ** 2
+    if (e.argv[1] === 'png-palette') size *= palette()
+    return { value: { exitCode: 0, stdout: '  pixelWidth: 1000\n  pixelHeight: 600\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  return ran
+}
+
+test('fewer colors come before fewer pixels', async ($, on) => {
+  const ran = shrinking(on, 4, () => 0.05)
+  const ui = await $.ui.mount(reply('Saved /tmp/wide.png'))
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(ran.filter(argv => argv.includes('-Z')).length).toBe(1)
+  expect(ran.filter(argv => argv[1] === 'png-palette').length).toBe(1)
+  await ui.unmount()
+})
+
+test('without claude-switcher a picture still shrinks to its share', async ($, on) => {
+  const ran = shrinking(on, 5, () => {
+    throw new Error('ENOENT')
+  })
+  const ui = await $.ui.mount(reply('Saved /tmp/wide.png'))
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(ran.filter(argv => argv.includes('-Z')).length).toBeGreaterThan(1)
+  await ui.unmount()
+})
+
+test('without the Mac tools claude-switcher measures and shrinks', async ($, on) => {
+  const ran: string[][] = []
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', (_, e) => {
+    if (e.path === '/usr/bin/sips') throw new Error('fs.stat failed: ENOENT')
+    return { value: { kind: 'file', size: 900, mtimeMs: 6, isLink: false, version: 1 } }
+  })
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv.length === 3 ? '1600 1700\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  const ui = await $.ui.mount(reply('Saved /tmp/a.jpg'))
+  const image = await ui.find({ type: 'Image' })
+  expect(image?.props).toMatchObject({ alt: 'a.jpg', columns: 40, rows: 20 })
+  expect(ran.map(argv => argv.slice(0, 4))).toEqual([
+    ['claude-switcher', 'thumbnail', '/tmp/a.jpg'],
+    ['claude-switcher', 'thumbnail', '/tmp/a.jpg', '680'],
+  ])
+  await ui.unmount()
+})

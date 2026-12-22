@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,4 +121,159 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, b, 0o600)
+}
+
+type knownAccount struct {
+	Email string            `json:"emailAddress"`
+	Orgs  map[string]string `json:"organizations"`
+}
+
+type loginState struct {
+	OAuthAccount struct {
+		AccountUUID string `json:"accountUuid"`
+		OrgUUID     string `json:"organizationUuid"`
+		Email       string `json:"emailAddress"`
+		OrgName     string `json:"organizationName"`
+	} `json:"oauthAccount"`
+	KnownAccounts map[string]knownAccount `json:"knownAccounts"`
+}
+
+// trustPeers lets dir's login continue sessions started by any account known
+// to a profile sharing its history, which is what Claude Code records when
+// "Continue, and don't ask again" is picked on its "belongs to another
+// account" prompt.
+func trustPeers(dir string, peers []string, home string) error {
+	path := stateFile(dir, home)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var self loginState
+	if err := json.Unmarshal(raw, &self); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	me := self.OAuthAccount
+	history, err := filepath.EvalSymlinks(filepath.Join(dir, "projects"))
+	if me.AccountUUID == "" || err != nil {
+		return nil
+	}
+
+	var rest map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rest); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	var known map[string]json.RawMessage
+	var moves map[string]bool
+	json.Unmarshal(rest["knownAccounts"], &known)
+	json.Unmarshal(rest["approvedAccountMoves"], &moves)
+	if known == nil {
+		known = map[string]json.RawMessage{}
+	}
+	if moves == nil {
+		moves = map[string]bool{}
+	}
+
+	changed := false
+	to := "login:" + me.AccountUUID + ":" + me.OrgUUID
+	for id, acct := range sharedAccounts(history, peers, home) {
+		if _, ok := known[id]; !ok {
+			known[id], _ = json.Marshal(acct)
+			changed = true
+		}
+		for org := range acct.Orgs {
+			move := "login:" + id + ":" + org + ">" + to
+			if move != to+">"+to && !moves[move] {
+				moves[move] = true
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	state := map[string]any{"knownAccounts": known, "approvedAccountMoves": moves}
+	for k, v := range rest {
+		if _, ok := state[k]; !ok {
+			state[k] = v
+		}
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(state); err != nil {
+		return err
+	}
+	return replaceFile(path, out.Bytes())
+}
+
+// sharedAccounts collects the logins, current and past, of every profile
+// whose history is the store at history.
+func sharedAccounts(history string, peers []string, home string) map[string]knownAccount {
+	accounts := map[string]knownAccount{}
+	add := func(id, email, org, orgName string) {
+		a, ok := accounts[id]
+		if !ok {
+			a = knownAccount{Email: email, Orgs: map[string]string{}}
+		}
+		if _, ok := a.Orgs[org]; !ok {
+			a.Orgs[org] = orgName
+		}
+		accounts[id] = a
+	}
+	for _, dir := range peers {
+		if h, err := filepath.EvalSymlinks(filepath.Join(dir, "projects")); err != nil || h != history {
+			continue
+		}
+		b, err := os.ReadFile(stateFile(dir, home))
+		var st loginState
+		if err != nil || json.Unmarshal(b, &st) != nil {
+			continue
+		}
+		if o := st.OAuthAccount; o.AccountUUID != "" {
+			add(o.AccountUUID, o.Email, o.OrgUUID, o.OrgName)
+		}
+		for id, k := range st.KnownAccounts {
+			for org, name := range k.Orgs {
+				add(id, k.Email, org, name)
+			}
+		}
+	}
+	return accounts
+}
+
+// replaceFile swaps in the new content whole, so a Claude Code reading the
+// file at the same moment never sees half of it.
+func replaceFile(path string, b []byte) error {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func peerDirs(accounts []Account, home string) []string {
+	dirs := make([]string, len(accounts))
+	for i, a := range accounts {
+		dirs[i] = a.ConfigDir(home)
+	}
+	return dirs
 }
