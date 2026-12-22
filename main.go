@@ -146,6 +146,8 @@ func run(args []string, out, log io.Writer) error {
 		return sessionsCmd(cfg, home, rest, out, log)
 	case "png-palette":
 		return pngPalette(rest)
+	case "thumbnail":
+		return thumbnail(rest, out)
 	case "pane-exec":
 		return paneExec(rest)
 	case "rpc":

@@ -20,7 +20,7 @@ function run([path]) {
   return ObjC.unwrap(info.objectForKey('Orientation')) || 1
 }`
 
-type Shape = { path: string; width: number; height: number; turn: number }
+type Shape = { path: string; width: number; height: number; turn: number; mac: boolean }
 
 const turnOf = async ($: EngineInterface, path: string) => {
   if (!/\.(jpe?g|hei[cf]|tiff?)$/i.test(path)) return 0
@@ -29,24 +29,38 @@ const turnOf = async ($: EngineInterface, path: string) => {
   return TURNS[Number(asked.stdout)] ?? 0
 }
 
+const measureElsewhere = async ($: EngineInterface, path: string): Promise<Shape | undefined> => {
+  const asked = await $.process.run(['claude-switcher', 'thumbnail', path])
+  const [width = 0, height = 0] = asked.stdout.trim().split(' ').map(Number)
+
+  return width > 0 && height > 0 ? { path, width, height, turn: 0, mac: false } : undefined
+}
+
 const measure = async ($: EngineInterface, path: string): Promise<Shape | undefined> => {
+  const mac = await $.fs.stat('/usr/bin/sips').catch(() => undefined)
+  if (!mac) return measureElsewhere($, path)
+
   const asked = await $.process.run(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path])
   const width = Number(/pixelWidth: ([\d.]+)/.exec(asked.stdout)?.[1])
   const height = Number(/pixelHeight: ([\d.]+)/.exec(asked.stdout)?.[1])
   if (!(width > 0 && height > 0)) return undefined
 
   const turn = await turnOf($, path)
-  return turn % 180 === 0 ? { path, width, height, turn } : { path, width: height, height: width, turn }
+  return turn % 180 === 0 ? { path, width, height, turn, mac: true } : { path, width: height, height: width, turn, mac: true }
 }
 
-const encode = async ($: EngineInterface, { path, width, height, turn }: Shape): Promise<string | undefined> => {
+const encode = async ($: EngineInterface, { path, width, height, turn, mac }: Shape): Promise<string | undefined> => {
   const temp = ((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/$/, '')
   const copy = `${temp}/claude-inline-${crypto.randomUUID()}.png`
   const drawn = Math.min(1, (MAX_COLUMNS * CELL.width) / width, (MAX_ROWS * CELL.height) / height)
   let side = Math.ceil(Math.max(width, height) * drawn)
   try {
     for (let tries = 0; tries < TRIES; tries++) {
-      const made = await $.process.run(['/usr/bin/sips', '-s', 'format', 'png', '-r', String(turn), '-Z', String(side), path, '--out', copy])
+      const made = await $.process.run(
+        mac
+          ? ['/usr/bin/sips', '-s', 'format', 'png', '-r', String(turn), '-Z', String(side), path, '--out', copy]
+          : ['claude-switcher', 'thumbnail', path, String(side), copy],
+      )
       if (made.exitCode !== 0) return undefined
       let { size } = await $.fs.stat(copy)
       if (size > MAX_BYTES) {
@@ -119,9 +133,12 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {reply}
         {drawn.map(({ shape, png }) => {
-          const { path } = shape
+          const { path, mac } = shape
           const { columns, rows } = fit(shape, room)
           if (!png) return <Box key={`room:${path}`} width={columns} height={rows} />
+
+          const picture = <Image source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
+          if (!mac) return <Box key={path}>{picture}</Box>
 
           return (
             <Button
@@ -132,7 +149,7 @@ export const register: Register = on => {
               }}
             >
               <Box flexDirection="column">
-                <Image source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
+                {picture}
               </Box>
             </Button>
           )

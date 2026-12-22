@@ -159,7 +159,7 @@ Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane g
 
 ### Images in replies
 
-The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty on macOS. Clicking a picture opens it in Preview. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. Install it once:
+The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. Install it once:
 
 ```
 claude plugin marketplace add /path/to/claude-switcher

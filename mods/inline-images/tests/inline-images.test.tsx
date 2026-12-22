@@ -160,3 +160,28 @@ test('without claude-switcher a picture still shrinks to its share', async ($, o
   expect(ran.filter(argv => argv.includes('-Z')).length).toBeGreaterThan(1)
   await ui.unmount()
 })
+
+test('without the Mac tools claude-switcher measures and shrinks', async ($, on) => {
+  const ran: string[][] = []
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', (_, e) => {
+    if (e.path === '/usr/bin/sips') throw new Error('fs.stat failed: ENOENT')
+    return { value: { kind: 'file', size: 900, mtimeMs: 6, isLink: false, version: 1 } }
+  })
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv.length === 3 ? '1600 1700\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  const ui = await $.ui.mount(reply('Saved /tmp/a.jpg'))
+  const image = await ui.find({ type: 'Image' })
+  expect(image?.props).toMatchObject({ alt: 'a.jpg', columns: 40, rows: 20 })
+  expect(ran.map(argv => argv.slice(0, 4))).toEqual([
+    ['claude-switcher', 'thumbnail', '/tmp/a.jpg'],
+    ['claude-switcher', 'thumbnail', '/tmp/a.jpg', '680'],
+  ])
+  await ui.unmount()
+})
