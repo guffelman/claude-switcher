@@ -259,10 +259,13 @@ A machine needs `claude-switcher` installed and ssh key access. Its sessions are
   "sessions": {
     "model": { "provider": "openai", "baseURL": "http://localhost:11434/v1", "model": "qwen3:8b" },
     "machines": [ { "name": "desktop", "ssh": "me@desktop.lan", "command": "~/.local/bin/claude-switcher" } ],
-    "stores": [ "~/work/tool/config/projects" ]
+    "stores": [ "~/work/tool/config/projects" ],
+    "ignore": [ "~/.other-tool" ]
   }
 }
 ```
+
+`ignore` hides session stores found under those folders, such as another app's. Stores of your own profiles and those in `stores` are always listed.
 
 ## Configuration
 
