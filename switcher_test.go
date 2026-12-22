@@ -315,8 +315,11 @@ func TestTrustPeers(t *testing.T) {
 	again, err := os.ReadFile(filepath.Join(work, ".claude.json"))
 	must(t, err)
 	fi2, _ := os.Stat(filepath.Join(work, ".claude.json"))
-	if string(again) != string(b) || !fi2.ModTime().Equal(fi.ModTime()) || fi2.Mode().Perm() != 0o600 {
+	if string(again) != string(b) || !fi2.ModTime().Equal(fi.ModTime()) {
 		t.Errorf("second run rewrote the state file")
+	}
+	if runtime.GOOS != "windows" && fi2.Mode().Perm() != 0o600 {
+		t.Errorf("state file mode = %v, want 0600", fi2.Mode().Perm())
 	}
 
 	must(t, trustPeers(personal, peers, home))
