@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,10 @@ const (
 	reloadStartWait = 60 * time.Second
 	reloadPoll      = 500 * time.Millisecond
 	deadPane        = "remain-on-exit"
+	effortTail      = 32 << 20
 )
+
+var efforts = strings.Fields("low medium high xhigh max")
 
 var resumeWithoutAsking = []string{"CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=1000000000", "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=1000000000"}
 
@@ -39,7 +43,7 @@ var (
 	startNoValue    = strings.Fields("-c --continue --fork-session --tmux")
 )
 
-func reloadArgs(old []string, id, mode string) ([]string, error) {
+func reloadArgs(old []string, id, mode, effort string) ([]string, error) {
 	var kept []string
 	canBypass := false
 	for i := 0; i < len(old); {
@@ -72,13 +76,16 @@ func reloadArgs(old []string, id, mode string) ([]string, error) {
 		if name == "--dangerously-skip-permissions" && mode != "" && mode != "bypassPermissions" {
 			arg = "--allow-dangerously-skip-permissions"
 		}
-		if slices.Contains(startFlags, name) || mode != "" && name == "--permission-mode" {
+		if slices.Contains(startFlags, name) || mode != "" && name == "--permission-mode" || effort != "" && name == "--effort" {
 			continue
 		}
 		kept = append(append(kept, arg), old[from:i]...)
 	}
 	if mode != "" && (mode != "bypassPermissions" || canBypass) {
 		kept = append(kept, "--permission-mode", mode)
+	}
+	if effort != "" {
+		kept = append(kept, "--effort", effort)
 	}
 	if id != "" {
 		kept = append(kept, "--resume", id)
@@ -293,6 +300,46 @@ func hasTranscript(config, id string) (bool, error) {
 	return false, nil
 }
 
+func lastEffort(config, id string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	files, err := filepath.Glob(filepath.Join(config, "projects", "*", id+".jsonl"))
+	if err != nil {
+		return "", err
+	}
+	for _, f := range files {
+		b, err := readTail(f, effortTail)
+		if err != nil {
+			return "", err
+		}
+		lines := bytes.Split(b, []byte("\n"))
+		for i := len(lines) - 1; i >= 0; i-- {
+			var l struct {
+				Type, Effort string
+				IsSidechain  bool
+			}
+			if json.Unmarshal(lines[i], &l) == nil && l.Type == "assistant" && !l.IsSidechain && slices.Contains(efforts, l.Effort) {
+				return l.Effort, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+func readTail(path string, size int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.NewSectionReader(f, max(0, info.Size()-size), size))
+}
+
 func hasPrompt(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -326,7 +373,11 @@ func (t reloadTarget) reload(box promptBox) error {
 	} else if !found {
 		id = ""
 	}
-	next, err := reloadArgs(args[1:], id, box.mode)
+	effort, err := lastEffort(t.config, id)
+	if err != nil {
+		return err
+	}
+	next, err := reloadArgs(args[1:], id, box.mode, effort)
 	if err != nil {
 		return err
 	}

@@ -31,17 +31,42 @@ func TestReloadArgsKeepsOptionsAndDropsHowItStarted(t *testing.T) {
 		{"--permission-mode plan", "bypassPermissions", "--resume ID"},
 		{"--future=1 --newer --model=opus -- prompt", "", "--future=1 --newer --model=opus --resume ID"},
 	} {
-		got, err := reloadArgs(strings.Fields(c.old), "ID", c.mode)
+		got, err := reloadArgs(strings.Fields(c.old), "ID", c.mode, "")
 		must(t, err)
 		if strings.Join(got, " ") != c.want {
 			t.Errorf("reloadArgs(%q, %q) = %q, want %q", c.old, c.mode, got, c.want)
 		}
 	}
-	if _, err := reloadArgs([]string{"--future", "value"}, "ID", ""); err == nil {
+	if _, err := reloadArgs([]string{"--future", "value"}, "ID", "", ""); err == nil {
 		t.Error("an unknown option with a value should stop the reload")
 	}
-	if got, _ := reloadArgs([]string{"--model", "opus"}, "", ""); !slices.Equal(got, []string{"--model", "opus"}) {
+	if got, _ := reloadArgs([]string{"--model", "opus"}, "", "", ""); !slices.Equal(got, []string{"--model", "opus"}) {
 		t.Errorf("a session with no conversation starts fresh, got %q", got)
+	}
+}
+
+func TestReloadArgsKeepsTheEffortInUse(t *testing.T) {
+	got, err := reloadArgs(strings.Fields("--effort high --verbose"), "ID", "auto", "low")
+	must(t, err)
+	if want := "--verbose --permission-mode auto --effort low --resume ID"; strings.Join(got, " ") != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLastEffortReadsTheNewestReply(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(dir, "projects", "p"), 0o700))
+	file := filepath.Join(dir, "projects", "p", reloadID+".jsonl")
+	for content, want := range map[string]string{
+		"": "",
+		`{"type":"assistant","effort":"high"}` + "\n" + `{"type":"assistant","effort":"low"}` + "\n" + `{"type":"user","effort":"max"}` + "\n": "low",
+		`{"type":"assistant","effort":"high"}` + "\n" + `{"type":"assistant","effort":"low","isSidechain":true}`:                               "high",
+		`{"type":"assistant","effort":"--resume"}`: "",
+	} {
+		must(t, os.WriteFile(file, []byte(content), 0o600))
+		if got, err := lastEffort(dir, reloadID); err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", content, got, err, want)
+		}
 	}
 }
 
