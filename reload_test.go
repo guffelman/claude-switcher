@@ -1,0 +1,118 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/guffelman/claude-switcher/sessions"
+)
+
+const reloadID = "0b9a1c2d-0000-4000-8000-000000000001"
+
+func TestReloadArgsKeepsOptionsAndDropsHowItStarted(t *testing.T) {
+	for _, c := range []struct{ old, mode, want string }{
+		{"", "", "--resume ID"},
+		{"--resume old", "auto", "--permission-mode auto --resume ID"},
+		{"--session-id old fix-the-bug", "", "--resume ID"},
+		{"-c --model opus", "", "--model opus --resume ID"},
+		{"--permission-mode plan --verbose go", "auto", "--verbose --permission-mode auto --resume ID"},
+		{"--permission-mode plan", "", "--permission-mode plan --resume ID"},
+		{"--add-dir /a /b --effort high", "", "--add-dir /a /b --effort high --resume ID"},
+		{"--remote-control name --dangerously-skip-permissions hello", "", "--remote-control name --dangerously-skip-permissions --resume ID"},
+		{"--append-system-prompt --terse --worktree w", "", "--append-system-prompt --terse --resume ID"},
+		{"--future=1 --newer --model=opus -- prompt", "", "--future=1 --newer --model=opus --resume ID"},
+	} {
+		got, err := reloadArgs(strings.Fields(c.old), "ID", c.mode)
+		must(t, err)
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("reloadArgs(%q, %q) = %q, want %q", c.old, c.mode, got, c.want)
+		}
+	}
+	if _, err := reloadArgs([]string{"--future", "value"}, "ID", ""); err == nil {
+		t.Error("an unknown option with a value should stop the reload")
+	}
+	if got, _ := reloadArgs([]string{"--model", "opus"}, "", ""); !slices.Equal(got, []string{"--model", "opus"}) {
+		t.Errorf("a session with no conversation starts fresh, got %q", got)
+	}
+}
+
+func TestReadPromptBox(t *testing.T) {
+	rule := "\x1b[38;5;244m" + strings.Repeat("─", 20) + "\x1b[39m\n"
+	footer := "  status line\n  \x1b[38;5;2m⏵⏵ auto mode on\x1b[39m (shift+tab to cycle)\n\n"
+	for _, c := range []struct {
+		name, screen string
+		want         promptBox
+	}{
+		{"empty", rule + "❯ \n" + rule + footer, promptBox{true, false, "auto"}},
+		{"suggestion", rule + "❯ \x1b[2mTry \"fix it\"\x1b[0m\n" + rule + footer, promptBox{true, false, "auto"}},
+		{"draft", rule + "\x1b[38;5;2m❯\x1b[39m half typed\n" + rule + footer, promptBox{true, true, "auto"}},
+		{"draft on its second line", rule + "❯ \n  more\n" + rule + footer, promptBox{true, true, "auto"}},
+		{"no mode", rule + "❯ \n" + rule + "  ? for shortcuts\n", promptBox{true, false, ""}},
+		{"question", rule + " Allow this?\n ❯ 1. Yes\n", promptBox{}},
+		{"menu between rules", rule + " Pick one\n ❯ 1. Yes\n" + rule, promptBox{}},
+	} {
+		if got := readPromptBox(c.screen); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPickTargets(t *testing.T) {
+	found := []reloadTarget{
+		{id: reloadID, name: "claude-a-1", live: sessions.Live{PID: 1}},
+		{id: "0b9a1c2e-0000-4000-8000-000000000002", name: "claude-b-2", live: sessions.Live{PID: 2}},
+		{id: "ffffffff-0000-4000-8000-000000000003", name: "other-app", live: sessions.Live{PID: 3}},
+	}
+	if got, err := pickTargets(found, "", true); err != nil || len(got) != 2 {
+		t.Errorf("--all = %v, %v; want only sessions claude-switcher started", got, err)
+	}
+	if got, err := pickTargets(found, reloadID, true); err != nil || len(got) != 2 {
+		t.Errorf("--all from inside a session = %v, %v", got, err)
+	}
+	for ref, want := range map[string]int{"0b9a1c2d": 1, "ffffffff": 3, "claude-b-2": 2} {
+		if got, err := pickTargets(found, ref, false); err != nil || len(got) != 1 || got[0].live.PID != want {
+			t.Errorf("pick %q = %v, %v", ref, got, err)
+		}
+	}
+	for _, ref := range []string{"0b9a", "1234"} {
+		if _, err := pickTargets(found, ref, false); err == nil {
+			t.Errorf("pick %q should fail", ref)
+		}
+	}
+}
+
+func TestHasTranscriptNeedsAPrompt(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(dir, "projects", "p"), 0o700))
+	file := filepath.Join(dir, "projects", "p", reloadID+".jsonl")
+	for content, want := range map[string]bool{
+		"":                false,
+		`{"type":"mode"}`: false,
+		`{"type":"attachment","note":"\"type\":\"user\""}`:                                false,
+		`{"type":"mode"}` + "\n" + `{"type":"user","message":{}}`:                         true,
+		`{"type": "user", "message": {}}` + "\n":                                          true,
+		`{"type":"mode","x":"` + strings.Repeat("x", 3<<20) + "\"}\n" + `{"type":"user"}`: true,
+	} {
+		must(t, os.WriteFile(file, []byte(content), 0o600))
+		if got, err := hasTranscript(dir, reloadID); err != nil || got != want {
+			t.Errorf("%.40q: %v, %v; want %v", content, got, err, want)
+		}
+	}
+	must(t, os.Remove(file))
+	if got, err := hasTranscript(dir, reloadID); got || err != nil {
+		t.Errorf("no file: %v, %v", got, err)
+	}
+}
+
+func TestProcessLaunchReadsArgumentsAndEnvironment(t *testing.T) {
+	args, env, err := processLaunch(os.Getpid())
+	if err != nil {
+		t.Skip(err)
+	}
+	if !slices.Equal(args, os.Args) || !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }) {
+		t.Errorf("args = %q, want %q; %d variables", args, os.Args, len(env))
+	}
+}

@@ -157,6 +157,16 @@ claude-switcher model
 
 Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another profile's `CLAUDE_CONFIG_DIR`). The environment travels in a private temporary file that the pane reads and deletes, never on a command line where `ps` would show it.
 
+### Reloading a session
+
+```
+claude-switcher reload <session id>   # one session, by id, id prefix or tmux session name
+claude-switcher reload --all          # every session claude-switcher started in tmux
+! claude-switcher reload              # typed inside Claude: this session
+```
+
+This restarts Claude in the same tmux pane and conversation, so new settings, plugins and Claude versions load while your window stays open. The model, permission mode, launch options and environment carry over. A session reloads only when Claude is idle, no background command is running and its prompt is empty; until then `reload` waits, or skips it with `--no-wait`. Run inside a session it reloads, it waits in the background. macOS and Linux only.
+
 ### Images in replies
 
 The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. Install it once:

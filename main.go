@@ -51,6 +51,9 @@ usage:
                                           run claude remote-control for a profile in tmux, or list them
   claude-switcher sessions [command]     list, summarize, open, move, merge and delete sessions
                                           on every profile and configured machine (sessions help)
+  claude-switcher reload [<session id>|--all] [--no-wait]
+                                          restart running sessions in place, in the same tmux pane and
+                                          conversation, to pick up new settings, plugins or versions
   claude-switcher init <shell>           shell setup: zsh, bash, sh, fish, powershell
   claude-switcher version
 
@@ -144,6 +147,8 @@ func run(args []string, out, log io.Writer) error {
 		return rcCmd(cfg, home, rest, out)
 	case "sessions":
 		return sessionsCmd(cfg, home, rest, out, log)
+	case "reload":
+		return reloadCmd(cfg, home, rest, out)
 	case "png-palette":
 		return pngPalette(rest)
 	case "thumbnail":
