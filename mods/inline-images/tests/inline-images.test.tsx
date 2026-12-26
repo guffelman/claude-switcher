@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 import { imagePaths } from '../hooks/paths'
 
@@ -124,7 +125,9 @@ test('a picture over its share is made smaller until it fits', async ($, on) => 
   await ui.unmount()
 })
 
-const shrinking = (on: Parameters<Parameters<typeof test>[1]>[1], mtimeMs: number, palette: () => number) => {
+type On = Parameters<TestBody>[1]
+
+const shrinking = (on: On, mtimeMs: number, palette: () => number) => {
   const ran: string[][] = []
   let size = 0
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
@@ -183,5 +186,67 @@ test('without the Mac tools claude-switcher measures and shrinks', async ($, on)
     ['claude-switcher', 'thumbnail', '/tmp/a.jpg'],
     ['claude-switcher', 'thumbnail', '/tmp/a.jpg', '680'],
   ])
+  await ui.unmount()
+})
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+
+const moving = (on: On, mtimeMs: number, size = '640 480 3.00', frames = 2) => {
+  const spawned: string[][] = []
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 900, mtimeMs, isLink: false, version: 1 } }))
+  on('process.run', (_, e) => {
+    const stdout = e.argv[1] === 'video-probe' ? `${size}\n` : e.argv[1] === 'video-frames' ? `0.00 ${PNG}\n` : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('process.spawn', async function* (_, e) {
+    spawned.push([...e.argv])
+    yield { stream: 'stdout' as const, text: `0.00 ${PNG}\n0.10 ${PNG.slice(0, 9)}` }
+    yield { stream: 'stdout' as const, text: `${PNG.slice(9)}\n` }
+    for (let i = 2; i < frames; i++) yield { stream: 'stdout' as const, text: `0.${i}0 ${PNG}\n` }
+    return { value: { code: 0, signal: null } }
+  })
+  return spawned
+}
+
+test('a GIF plays by itself and keeps its size', async ($, on) => {
+  const spawned = moving(on, 20)
+  const ui = await $.ui.mount(reply('Saved /tmp/a.gif'))
+  const image = await ui.find({ type: 'Image' })
+  expect(image?.props).toMatchObject({ alt: 'a.gif', columns: 40, rows: 14 })
+  expect(spawned).toEqual([['claude-switcher', 'video-frames', '/tmp/a.gif', '640', '480', '0', '3']])
+  await ui.unmount()
+})
+
+test('a video waits for a click', async ($, on) => {
+  const spawned = moving(on, 21, '1920 1080 65.20')
+  const ui = await $.ui.mount(reply('Saved /tmp/a.mp4'))
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  expect(spawned).toEqual([])
+  await ui.press({ key: '/tmp/a.mp4' })
+  expect(spawned).toEqual([['claude-switcher', 'video-frames', '/tmp/a.mp4', '640', '360', '0', '1']])
+  await ui.unmount()
+})
+
+test('nothing plays off screen', async ($, on) => {
+  const spawned = moving(on, 22)
+  const ui = await $.ui.mount(reply('Saved /tmp/b.gif', null))
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect(spawned).toEqual([])
+  await ui.unmount()
+})
+
+test('a terminal that refuses frames is not asked again and again', async ($, on) => {
+  const spawned = moving(on, 23, '640 480 3.00', 20)
+  let asked = 0
+  on('ui.blit', () => {
+    asked++
+    return { deny: 'no placeholder images' }
+  })
+  const ui = await $.ui.mount(reply('Saved /tmp/c.gif'))
+  for (let i = 0; i < 100; i++) await ui.find({ type: 'Image' })
+  expect(spawned.length).toBe(1)
+  expect(asked).toBeLessThanOrEqual(5)
   await ui.unmount()
 })

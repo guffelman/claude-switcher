@@ -1,5 +1,5 @@
 {
   "name": "inline-images",
-  "version": "0.2.0",
-  "description": "Draws the images a reply names under the reply"
+  "version": "0.3.0",
+  "description": "Draws the images, GIFs and videos a reply names under the reply"
 }
