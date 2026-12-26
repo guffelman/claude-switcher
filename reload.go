@@ -41,6 +41,7 @@ var (
 
 func reloadArgs(old []string, id, mode string) ([]string, error) {
 	var kept []string
+	canBypass := false
 	for i := 0; i < len(old); {
 		arg := old[i]
 		i++
@@ -65,12 +66,18 @@ func reloadArgs(old []string, id, mode string) ([]string, error) {
 		for i < len(old) && i-from < most && (slices.Contains(oneValueFlags, name) || !strings.HasPrefix(old[i], "-")) {
 			i++
 		}
+		if strings.HasSuffix(name, "dangerously-skip-permissions") || name == "--permission-mode" && strings.HasSuffix(strings.Join(old[from-1:i], "="), "=bypassPermissions") {
+			canBypass = true
+		}
+		if name == "--dangerously-skip-permissions" && mode != "" && mode != "bypassPermissions" {
+			arg = "--allow-dangerously-skip-permissions"
+		}
 		if slices.Contains(startFlags, name) || mode != "" && name == "--permission-mode" {
 			continue
 		}
 		kept = append(append(kept, arg), old[from:i]...)
 	}
-	if mode != "" {
+	if mode != "" && (mode != "bypassPermissions" || canBypass) {
 		kept = append(kept, "--permission-mode", mode)
 	}
 	if id != "" {
@@ -85,12 +92,12 @@ var (
 )
 
 var footerModes = []struct{ text, mode string }{
-	{"auto mode on", "auto"},
-	{"plan mode on", "plan"},
-	{"accept edits on", "acceptEdits"},
-	{"bypass permissions on", "bypassPermissions"},
-	{"don't ask on", "dontAsk"},
-	{"manual mode on", "manual"},
+	{"⏵⏵ auto mode on", "auto"},
+	{"⏸ plan mode on", "plan"},
+	{"⏵⏵ accept edits on", "acceptEdits"},
+	{"⏵⏵ bypass permissions on", "bypassPermissions"},
+	{"⏵⏵ don't ask on", "dontAsk"},
+	{"⏸ manual mode on", "manual"},
 }
 
 type promptBox struct {
@@ -117,13 +124,25 @@ func readPromptBox(screen string) promptBox {
 	box := promptBox{found: true}
 	typed := strings.TrimSpace(solidText(strings.Join(lines[top+1:bottom], "\n")))
 	box.draft = strings.TrimSpace(strings.TrimPrefix(typed, "❯")) != ""
-	footer := styleCode.ReplaceAllString(strings.Join(lines[bottom+1:], "\n"), "")
-	for _, m := range footerModes {
-		if strings.Contains(footer, m.text) {
-			box.mode = m.mode
+	box.mode = footerMode(lines[bottom+1:])
+	return box
+}
+
+func footerMode(lines []string) string {
+	mode := ""
+	for _, l := range lines {
+		l = strings.TrimSpace(styleCode.ReplaceAllString(l, ""))
+		for _, m := range footerModes {
+			if !strings.HasPrefix(l, m.text) {
+				continue
+			}
+			if mode != "" && mode != m.mode {
+				return ""
+			}
+			mode = m.mode
 		}
 	}
-	return box
+	return mode
 }
 
 func solidText(s string) string {
@@ -246,6 +265,8 @@ func (t reloadTarget) blocked() (string, promptBox) {
 		return "a question or menu is open", box
 	case box.draft:
 		return "it holds an unsent message", box
+	case box.mode == "":
+		return "its permission mode cannot be read from the screen", box
 	}
 	return "", box
 }

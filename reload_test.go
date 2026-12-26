@@ -23,6 +23,12 @@ func TestReloadArgsKeepsOptionsAndDropsHowItStarted(t *testing.T) {
 		{"--add-dir /a /b --effort high", "", "--add-dir /a /b --effort high --resume ID"},
 		{"--remote-control name --dangerously-skip-permissions hello", "", "--remote-control name --dangerously-skip-permissions --resume ID"},
 		{"--append-system-prompt --terse --worktree w", "", "--append-system-prompt --terse --resume ID"},
+		{"--dangerously-skip-permissions --verbose", "plan", "--allow-dangerously-skip-permissions --verbose --permission-mode plan --resume ID"},
+		{"--dangerously-skip-permissions", "bypassPermissions", "--dangerously-skip-permissions --permission-mode bypassPermissions --resume ID"},
+		{"--allow-dangerously-skip-permissions", "bypassPermissions", "--allow-dangerously-skip-permissions --permission-mode bypassPermissions --resume ID"},
+		{"--permission-mode bypassPermissions", "manual", "--permission-mode manual --resume ID"},
+		{"--permission-mode=bypassPermissions", "bypassPermissions", "--permission-mode bypassPermissions --resume ID"},
+		{"--permission-mode plan", "bypassPermissions", "--resume ID"},
 		{"--future=1 --newer --model=opus -- prompt", "", "--future=1 --newer --model=opus --resume ID"},
 	} {
 		got, err := reloadArgs(strings.Fields(c.old), "ID", c.mode)
@@ -51,6 +57,9 @@ func TestReadPromptBox(t *testing.T) {
 		{"draft", rule + "\x1b[38;5;2m❯\x1b[39m half typed\n" + rule + footer, promptBox{true, true, "auto"}},
 		{"draft on its second line", rule + "❯ \n  more\n" + rule + footer, promptBox{true, true, "auto"}},
 		{"no mode", rule + "❯ \n" + rule + "  ? for shortcuts\n", promptBox{true, false, ""}},
+		{"status line names a mode", rule + "❯ \n" + rule + "  bypass permissions on\n  ⏸ plan mode on (shift+tab to cycle)\n", promptBox{true, false, "plan"}},
+		{"status line copies the mode line", rule + "❯ \n" + rule + "  ⏵⏵ bypass permissions on\n  ⏸ plan mode on (shift+tab to cycle)\n", promptBox{true, false, ""}},
+		{"mode after other text", rule + "❯ \n" + rule + "  branch ⏵⏵ bypass permissions on\n", promptBox{true, false, ""}},
 		{"question", rule + " Allow this?\n ❯ 1. Yes\n", promptBox{}},
 		{"menu between rules", rule + " Pick one\n ❯ 1. Yes\n" + rule, promptBox{}},
 	} {
