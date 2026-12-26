@@ -15,6 +15,7 @@ import (
 // Add a line for each version and leave the old ones as they are.
 var inlineImagesReleases = map[string]string{
 	"0.2.0": "0d51852f9e19103a28a72a8a3eba93674f799af4d16570d189756fc91c2a1867",
+	"0.3.0": "ca747d91a86d9c6524b752cd7242b965a5254445e5ace1cf026067da6ed7b09b",
 }
 
 func hashFiles(t *testing.T, dir string) string {
