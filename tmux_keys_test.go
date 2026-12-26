@@ -64,3 +64,35 @@ func TestHideTmuxOnARunningSession(t *testing.T) {
 		t.Errorf("keys: %v\n%s", err, keys)
 	}
 }
+
+func TestReloadWaitsForAClosedSessionToBeOpened(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux here")
+	}
+	dir, err := os.MkdirTemp("/tmp", "cs")
+	must(t, err)
+	defer os.RemoveAll(dir)
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("CLAUDE_SWITCHER_CONFIG", `/a b/$HOME "c".json`)
+	if _, err := tmuxRun("new-session", "-d", "-s", "claude-a-1", "sleep 30"); err != nil {
+		t.Fatal(err)
+	}
+	defer tmuxRun("kill-server")
+	target := reloadTarget{name: "claude-a-1"}
+	if target.opened() || target.terminalKnown() {
+		t.Error("a session with no window counted as open")
+	}
+	must(t, target.reloadWhenOpened())
+	hooks, err := tmuxRun("show-hooks", "-t", "claude-a-1")
+	must(t, err)
+	if !strings.Contains(hooks, openedHook) || !strings.Contains(hooks, "reload 'claude-a-1'") {
+		t.Errorf("hooks = %s", hooks)
+	}
+}
+
+func TestTmuxQuoted(t *testing.T) {
+	if got := tmuxQuoted(`a "b" $c \d`); got != `"a \"b\" \$c \\d"` {
+		t.Errorf("got %s", got)
+	}
+}

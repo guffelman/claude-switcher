@@ -165,7 +165,7 @@ claude-switcher reload --all          # every session claude-switcher started in
 ! claude-switcher reload              # typed inside Claude: this session
 ```
 
-This restarts Claude in the same tmux pane and conversation, so new settings, plugins and Claude versions load while your window stays open. The model, permission mode, launch options and environment carry over. A session reloads only when Claude is idle, no background command is running and its prompt is empty; until then `reload` waits, or skips it with `--no-wait`. Run inside a session it reloads, it waits in the background. macOS and Linux only.
+This restarts Claude in the same tmux pane and conversation, so new settings, plugins and Claude versions load while your window stays open. The model, permission mode, launch options and environment carry over. A session with no window open reloads when you next open it, because Claude checks whether the terminal can draw pictures only at startup. A session reloads only when Claude is idle, no background command is running and its prompt is empty; until then `reload` waits, or skips it with `--no-wait`. Run inside a session it reloads, it waits in the background. macOS and Linux only.
 
 ### Images in replies
 

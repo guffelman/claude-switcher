@@ -26,6 +26,8 @@ const (
 	reloadExitWait  = 15 * time.Second
 	reloadStartWait = 60 * time.Second
 	reloadPoll      = 500 * time.Millisecond
+	terminalWait    = 3 * time.Second
+	openedHook      = "client-attached[77]"
 	deadPane        = "remain-on-exit"
 	effortTail      = 32 << 20
 )
@@ -263,6 +265,29 @@ func (t reloadTarget) sharedWith() string {
 	return ""
 }
 
+func (t reloadTarget) opened() bool {
+	out, err := tmuxRun("list-clients", "-t", "="+t.name, "-F", "#{client_name}")
+	return err == nil && out != ""
+}
+
+func (t reloadTarget) terminalKnown() bool {
+	out, err := tmuxRun("list-clients", "-t", "="+t.name, "-F", "#{client_termtype}")
+	return err == nil && strings.TrimSpace(out) != ""
+}
+
+func (t reloadTarget) reloadWhenOpened() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	command := tmuxShellWord(exe) + " reload " + tmuxShellWord(t.name) + " >/dev/null 2>&1"
+	if config := os.Getenv("CLAUDE_SWITCHER_CONFIG"); config != "" {
+		command = "CLAUDE_SWITCHER_CONFIG=" + tmuxShellWord(config) + " " + command
+	}
+	_, err = tmuxRun("set-hook", "-t", "="+t.name+":", openedHook, "run-shell -b "+tmuxQuoted(command))
+	return err
+}
+
 func (t reloadTarget) blocked() (string, promptBox) {
 	switch t.live.Status {
 	case "idle":
@@ -419,6 +444,11 @@ func (t reloadTarget) reload(box promptBox) error {
 			tmuxRun("set-option", "-p", "-u", "-t", t.pane, deadPane)
 		}
 	}()
+	until(terminalWait, t.terminalKnown)
+	if _, err := tmuxRun("set-hook", "-u", "-t", "="+t.name+":", openedHook); err != nil {
+		os.Remove(file)
+		return err
+	}
 	if err := terminate(t.live.PID); err != nil {
 		os.Remove(file)
 		return err
@@ -482,6 +512,15 @@ func reloadAll(targets []reloadTarget, wait bool, out io.Writer) error {
 			}
 			if other := now.sharedWith(); other != "" {
 				fmt.Fprintf(out, "skipped   %s: the same conversation is also open in %s; close one of them first\n", now.label(), other)
+				continue
+			}
+			if !now.opened() {
+				if err := now.reloadWhenOpened(); err != nil {
+					failed++
+					fmt.Fprintf(out, "failed    %s: %v\n", now.label(), err)
+					continue
+				}
+				fmt.Fprintf(out, "later     %s: reloads when you next open it\n", now.label())
 				continue
 			}
 			why, box := now.blocked()
