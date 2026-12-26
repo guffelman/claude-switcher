@@ -67,7 +67,7 @@ var builtinProviders = []Provider{
 	{Name: "openclaude", Command: "openclaude", API: "openai"},
 }
 
-var muxes = []string{"tmux", "zellij", "screen", "none"}
+var muxes = []string{"tmux", "zellij", "screen", "zmx", "none"}
 
 var apis = []string{"", "anthropic", "openai"}
 

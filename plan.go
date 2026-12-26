@@ -65,9 +65,9 @@ const envFileArg = "\x00envfile"
 var anthropicModelVars = []string{"ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"}
 
 // muxSkip are variables that describe the outer terminal, which the multiplexer sets for itself.
-var muxSkip = []string{"TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "TMUX_PANE", "ZELLIJ", "ZELLIJ_SESSION_NAME", "STY", "WINDOW", "SHLVL", "PWD", "OLDPWD"}
+var muxSkip = []string{"TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "TMUX_PANE", "ZELLIJ", "ZELLIJ_SESSION_NAME", "STY", "ZMX_SESSION", "WINDOW", "SHLVL", "PWD", "OLDPWD"}
 
-var insideVar = map[string]string{"tmux": "TMUX", "zellij": "ZELLIJ", "screen": "STY"}
+var insideVar = map[string]string{"tmux": "TMUX", "zellij": "ZELLIJ", "screen": "STY", "zmx": "ZMX_SESSION"}
 
 func planLaunch(p Profile, args []string, h host) (plan, error) {
 	b := p.Provider
@@ -236,6 +236,8 @@ func wrapMux(pl plan, mux string, h host) plan {
 		return plan{Path: path, Args: tmuxArgs(pl, name, h), Env: pl.Env, EnvFile: true}
 	case "screen":
 		return plan{Path: path, Args: append([]string{"-S", name, pl.Path}, pl.Args...), Env: pl.Env}
+	case "zmx":
+		return plan{Path: path, Args: append([]string{"attach", name, pl.Path}, pl.Args...), Env: pl.Env}
 	case "zellij":
 		return plan{Path: path, Args: []string{"--session", name, "--new-session-with-layout"}, Env: pl.Env, Layout: zellijLayout(pl, h.cwd)}
 	}

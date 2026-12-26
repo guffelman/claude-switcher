@@ -23,7 +23,7 @@ usage:
       --label <text>     shown in the menu, e.g. an email address
       --provider <p>     claude (default), omlx, openclaude or one from the config
       --model <id>       default model
-      --mux <m>          tmux, zellij, screen or none (default: the config's mux)
+      --mux <m>          tmux, zellij, screen, zmx or none (default: the config's mux)
       --alias <a,b>      short names for the profile
       --rc               start interactive sessions with Remote Control
       --dir <path>       config dir (default ~/.claude-<name>; ~/.claude is the standard one;
@@ -64,7 +64,7 @@ keeps permission prompts on a provider that skips them, --rc turns on Remote Con
 the config file is in.
 
 Every profile and alias also gets a <name>claude command, written next to this binary
-(or to "shimDir" in the config). Multiplexers: tmux, zellij, screen, none; the config's
+(or to "shimDir" in the config). Multiplexers: tmux, zellij, screen, zmx, none; the config's
 "mux" sets the default, a profile can set its own, and CLAUDE_SWITCHER_MUX overrides it for one launch.
 
 Accounts are stored in %s
