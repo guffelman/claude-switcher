@@ -403,6 +403,12 @@ func (t reloadTarget) reload(box promptBox) error {
 	for _, a := range next {
 		respawn = append(respawn, tmuxLiteral(a))
 	}
+	if strings.HasPrefix(t.name, "claude-") {
+		if err := hideTmux(t.name); err != nil {
+			os.Remove(file)
+			return err
+		}
+	}
 	if _, err := tmuxRun("set-option", "-p", "-t", t.pane, deadPane, "on"); err != nil {
 		os.Remove(file)
 		return err

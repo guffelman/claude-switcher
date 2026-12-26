@@ -266,8 +266,10 @@ func tmuxArgs(pl plan, name string, h host) []string {
 		"set-option", "mouse", "on", ";",
 		"set-option", "-w", "allow-passthrough", "on", ";",
 		"set-option", "history-limit", "50000", ";",
-		"set-option", "prefix", "C-a", ";",
-		"bind-key", "C-a", "send-prefix", ";",
+		"set-option", "prefix", "None", ";",
+		"set-option", "prefix2", "None", ";",
+		"set-option", "key-table", tmuxKeyTable, ";",
+		"run-shell", "-b", tmuxShellWord(h.exe)+" tmux-keys", ";",
 		"set-option", "set-titles", "on", ";",
 		"set-option", "set-titles-string", "#{pane_title}")
 }

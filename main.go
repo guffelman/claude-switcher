@@ -157,6 +157,8 @@ func run(args []string, out, log io.Writer) error {
 		return videoProbeCmd(rest, out)
 	case "video-frames":
 		return videoFramesCmd(rest, out)
+	case "tmux-keys":
+		return loadTmuxKeys()
 	case "pane-exec":
 		return paneExec(rest)
 	case "rpc":
