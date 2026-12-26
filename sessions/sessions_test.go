@@ -322,6 +322,18 @@ func TestLiveSessions(t *testing.T) {
 	}
 }
 
+func TestLiveProcessesKeepsBothPanesOfOneConversation(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "sessions"), 0o700)
+	for _, pid := range []int{os.Getpid(), os.Getppid()} {
+		b := []byte(fmt.Sprintf(`{"pid":%d,"sessionId":"same-id","status":"idle"}`, pid))
+		os.WriteFile(filepath.Join(dir, "sessions", fmt.Sprint(pid)+".json"), b, 0o600)
+	}
+	if got := LiveProcesses([]string{dir}); len(got) != 2 || got[0].SessionID != "same-id" || got[1].SessionID != "same-id" {
+		t.Errorf("got %+v, want both processes", got)
+	}
+}
+
 func TestCondenseIndentsContinuationLines(t *testing.T) {
 	text := Condense([]Turn{{Role: "assistant", Text: "first\nsecond\n[not a tool]"}}, 1000)
 	if text != "Claude: first\n  second\n  [not a tool]\n" {

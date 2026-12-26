@@ -32,7 +32,7 @@ func testHost(env ...string) host {
 		cwd:     "/work/my project",
 		pid:     42,
 		environ: env,
-		look:    fakeLook("claude", "openclaude", "tmux", "screen", "zellij"),
+		look:    fakeLook("claude", "openclaude", "tmux", "screen", "zellij", "zmx"),
 		exe:     "/opt/claude-switcher",
 		term:    true,
 	}
@@ -153,6 +153,15 @@ func TestPlanMux(t *testing.T) {
 	pl, _ = planLaunch(p, nil, testHost())
 	if pl.Path != "/bin/screen" || !slices.Equal(pl.Args[:3], []string{"-S", "claude-my-project-42", "/bin/claude"}) {
 		t.Errorf("screen plan: %s %q", pl.Path, pl.Args)
+	}
+
+	p.Mux = "zmx"
+	pl, _ = planLaunch(p, []string{"--verbose"}, testHost())
+	if pl.Path != "/bin/zmx" || !slices.Equal(pl.Args[:3], []string{"attach", "claude-my-project-42", "/bin/claude"}) || !slices.Contains(pl.Args, "--verbose") {
+		t.Errorf("zmx plan: %s %q", pl.Path, pl.Args)
+	}
+	if pl, _ = planLaunch(p, nil, testHost("ZMX_SESSION=outer")); pl.Path != "/bin/claude" {
+		t.Errorf("inside zmx claude should run directly, got %s", pl.Path)
 	}
 
 	p.Mux = "zellij"

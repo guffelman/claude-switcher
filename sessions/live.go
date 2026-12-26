@@ -20,6 +20,19 @@ type Live struct {
 // keyed by session id.
 func LiveSessions(configDirs []string) map[string]Live {
 	out := map[string]Live{}
+	for _, p := range LiveProcesses(configDirs) {
+		out[p.SessionID] = p.Live
+	}
+	return out
+}
+
+type LiveProcess struct {
+	Live
+	SessionID string
+}
+
+func LiveProcesses(configDirs []string) []LiveProcess {
+	var out []LiveProcess
 	for _, dir := range configDirs {
 		files, _ := filepath.Glob(filepath.Join(dir, "sessions", "*.json"))
 		for _, f := range files {
@@ -34,7 +47,7 @@ func LiveSessions(configDirs []string) map[string]Live {
 			if processAlive(rec.PID) {
 				rec.Status, rec.Name = Printable(rec.Status), Printable(rec.Name)
 				rec.Tmux, _, _ = strings.Cut(Printable(rec.Tmux), ":")
-				out[rec.SessionID] = rec.Live
+				out = append(out, LiveProcess{rec.Live, rec.SessionID})
 			}
 		}
 	}

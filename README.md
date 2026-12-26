@@ -153,13 +153,29 @@ claude-switcher model
 
 ## Multiplexers
 
-`"mux"` in the config sets the default: `tmux`, `zellij`, `screen` or `none` (the default). A profile can set its own, `tab` in the menu changes it for one launch, and `CLAUDE_SWITCHER_MUX` or `run --mux` overrides both. claude-switcher never installs one: if the chosen multiplexer is missing, inside a session of the same multiplexer, without a terminal, or for one-shot flags such as `-p`, Claude runs directly.
+`"mux"` in the config sets the default: `tmux`, `zellij`, `screen`, [`zmx`](https://github.com/neurosnap/zmx) or `none` (the default). A profile can set its own, `tab` in the menu changes it for one launch, and `CLAUDE_SWITCHER_MUX` or `run --mux` overrides both. claude-switcher never installs one: if the chosen multiplexer is missing, inside a session of the same multiplexer, without a terminal, or for one-shot flags such as `-p`, Claude runs directly.
 
 Each launch gets its own session, named `claude-<dir>-<pid>`. In tmux the pane gets exactly the launching environment, even when the tmux server was started earlier with other variables (such as another profile's `CLAUDE_CONFIG_DIR`). The environment travels in a private temporary file that the pane reads and deletes, never on a command line where `ps` would show it.
 
+### Reloading a session
+
+```
+claude-switcher reload <session id>   # one session, by id, id prefix or tmux session name
+claude-switcher reload --all          # every session claude-switcher started in tmux
+! claude-switcher reload              # typed inside Claude: this session
+```
+
+This restarts Claude in the same tmux pane and conversation, so new settings, plugins and Claude versions load while your window stays open. The model, permission mode, launch options and environment carry over. A session reloads only when Claude is idle, no background command is running and its prompt is empty; until then `reload` waits, or skips it with `--no-wait`. Run inside a session it reloads, it waits in the background. macOS and Linux only.
+
 ### Images in replies
 
-The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. Install it once:
+The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. 
+
+GIFs play three times by themselves, then stop. Videos (mp4, m4v, mov, webm, mkv, avi) show their first frame until you click them; click again to pause. There is no sound. Both need `ffmpeg` and `claude-switcher` on your `PATH`. A separate `claude-switcher video-frames` process decodes them at 10 frames a second and keeps each frame under 30 KB, by lowering its resolution when it has to. At most two play at once, nothing plays off screen, and frames pause while you type.
+
+Pictures draw in Ghostty or kitty directly, inside tmux and inside zmx. After you reattach a zmx session they stay blank until you press Ctrl+L. They do not draw in screen, or in zellij until it supports [Unicode placeholders](https://github.com/zellij-org/zellij/issues/5530); the paths still show there.
+
+Install it once:
 
 ```
 claude plugin marketplace add /path/to/claude-switcher

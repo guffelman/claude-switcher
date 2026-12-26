@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { imagePaths } from './paths'
+import { isGif, isMoving, pause, playOf, probe, seen, start, still } from './player'
 
 const MAX_IMAGES = 4
 // Inside tmux Claude Code sends every mounted picture again each time the window gains focus, and typing waits
@@ -20,7 +21,17 @@ function run([path]) {
   return ObjC.unwrap(info.objectForKey('Orientation')) || 1
 }`
 
-type Shape = { path: string; width: number; height: number; turn: number; mac: boolean }
+type Shape = { path: string; width: number; height: number; turn: number; mac: boolean; seconds?: number }
+
+const MOVING_SIDE = 640
+
+const frameSize = ({ width, height }: Shape) => {
+  const scale = Math.min(1, MOVING_SIDE / Math.max(width, height))
+
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 
 const turnOf = async ($: EngineInterface, path: string) => {
   if (!/\.(jpe?g|hei[cf]|tiff?)$/i.test(path)) return 0
@@ -38,6 +49,11 @@ const measureElsewhere = async ($: EngineInterface, path: string): Promise<Shape
 
 const measure = async ($: EngineInterface, path: string): Promise<Shape | undefined> => {
   const mac = await $.fs.stat('/usr/bin/sips').catch(() => undefined)
+  if (isMoving(path)) {
+    const clip = await probe($, path).catch(() => undefined)
+    if (clip && (clip.seconds > 0.2 || !isGif(path))) return { ...clip, turn: 0, mac: mac !== undefined }
+    if (!isGif(path)) return undefined
+  }
   if (!mac) return measureElsewhere($, path)
 
   const asked = await $.process.run(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path])
@@ -49,7 +65,12 @@ const measure = async ($: EngineInterface, path: string): Promise<Shape | undefi
   return turn % 180 === 0 ? { path, width, height, turn, mac: true } : { path, width: height, height: width, turn, mac: true }
 }
 
-const encode = async ($: EngineInterface, { path, width, height, turn, mac }: Shape): Promise<string | undefined> => {
+const encode = async ($: EngineInterface, shape: Shape): Promise<string | undefined> => {
+  const { path, width, height, turn, mac, seconds } = shape
+  if (seconds !== undefined) {
+    const size = frameSize(shape)
+    return still($, path, size.width, size.height)
+  }
   const temp = ((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/$/, '')
   const copy = `${temp}/claude-inline-${crypto.randomUUID()}.png`
   const drawn = Math.min(1, (MAX_COLUMNS * CELL.width) / width, (MAX_ROWS * CELL.height) / height)
@@ -118,26 +139,52 @@ export const register: Register = on => {
         shown.slice(0, MAX_IMAGES).map(async ({ path, key }) => {
           const shape = await shapes(key, () => measure($, path))
           if (!shape) return undefined
-          if (!e.props.onScreen) return { shape, png: undefined }
-          const png = await pngs(key, () => encode($, shape))
-          return png ? { shape, png } : undefined
+          const play = shape.seconds === undefined ? undefined : playOf(`${e.requestId}\n${key}`, path)
+          if (play) seen(play, Boolean(e.props.onScreen))
+          if (!e.props.onScreen) return { shape, play, png: undefined }
+          const png = play?.frame ?? (await pngs(key, () => encode($, shape)))
+          return png ? { shape, play, png } : undefined
         }),
       )
     ).filter(found => found !== undefined)
     if (drawn.length === 0) return reply
 
-    const { Box, Button, Image } = $.ui.resolve(e)
+    const { Box, Button, Image, Text } = $.ui.resolve(e)
     const room = (e.viewport?.columns ?? 80) - 6
 
     return (
       <Box flexDirection="column">
         {reply}
-        {drawn.map(({ shape, png }) => {
-          const { path, mac } = shape
+        {drawn.map(({ shape, play, png }) => {
+          const { path, mac, seconds } = shape
           const { columns, rows } = fit(shape, room)
-          if (!png) return <Box key={`room:${path}`} width={columns} height={rows} />
+          if (!png) return <Box key={`room:${path}`} width={columns} height={rows + (play && !isGif(path) ? 1 : 0)} />
 
-          const picture = <Image source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
+          const site = { requestId: e.requestId, key: `moving:${path}`, path, ...frameSize(shape) }
+          if (play?.state === 'waiting') start($, site, play, false)
+          if (play && !isGif(path)) {
+            const label = play.state === 'playing' ? '❚❚ pause' : play.state === 'done' ? '▶ again' : '▶ play'
+            return (
+              <Box key={path} flexDirection="column">
+                <Button
+                  key={path}
+                  plain
+                  onPress={() => {
+                    if (play.state === 'playing') pause(play)
+                    else start($, site, play, true)
+                    $.ui.invalidate('ui.render')
+                  }}
+                >
+                  <Box flexDirection="column">
+                    <Image key={site.key} source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
+                    <Text dimColor>{`${label} · ${clock(seconds ?? 0)}`}</Text>
+                  </Box>
+                </Button>
+              </Box>
+            )
+          }
+
+          const picture = <Image {...(play ? { key: site.key } : {})} source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
           if (!mac) return <Box key={path}>{picture}</Box>
 
           return (

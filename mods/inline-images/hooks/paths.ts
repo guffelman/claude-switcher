@@ -1,4 +1,4 @@
-const EXT = '(?:png|jpe?g|gif|webp|heic|heif|tiff?|bmp|svg)'
+const EXT = '(?:png|jpe?g|gif|webp|heic|heif|tiff?|bmp|svg|mp4|m4v|mov|webm|mkv|avi)'
 const QUOTED = new RegExp(`\`([^\`\\n]+\\.${EXT})\`|"([^"\\n]+\\.${EXT})"|\\]\\(<?([^)>\\n]+\\.${EXT})>?\\)`, 'gi')
 const BARE = new RegExp(`(?:^|[\\s(\\[*_:])((?:file://|~/|\\.{0,2}/)?[^\\s\`"'()<>\\[\\]*:]+\\.${EXT})(?![\\w/-]|\\.\\w)`, 'gim')
 
