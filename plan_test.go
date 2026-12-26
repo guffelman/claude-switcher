@@ -143,7 +143,7 @@ func TestPlanMux(t *testing.T) {
 		t.Errorf("environment values must stay off the tmux command line: %q", pl.Args)
 	}
 
-	for _, want := range []string{"set-option -s focus-events on ;", "set-option -w allow-passthrough on"} {
+	for _, want := range []string{"set-option prefix None ;", "set-option prefix2 None ;", "set-option key-table claude-switcher ;", "tmux-keys ;", "set-option -s focus-events on ;", "set-option -w allow-passthrough on"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("images need %q: %q", want, pl.Args)
 		}
