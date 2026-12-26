@@ -19,6 +19,7 @@ func paneBindings(rootKeys string) string {
 			b.WriteString(strings.Replace(line, "-T root", "-T "+tmuxKeyTable, 1) + "\n")
 		}
 	}
+	fmt.Fprintf(&b, "bind-key -T %s S-MouseDrag1Pane if-shell -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' 'send-keys -M' 'copy-mode -M'\n", tmuxKeyTable)
 	return b.String()
 }
 

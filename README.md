@@ -182,7 +182,7 @@ claude plugin marketplace add /path/to/claude-switcher
 claude plugin install inline-images@claude-switcher
 ```
 
-tmux only keeps the session alive: sessions started by claude-switcher have no tmux shortcuts, menus or status bar, so every key and click goes to Claude. Scrolling, selecting text and your own left-click bindings from `~/.tmux.conf` still work. Close the window to leave a session running, and open it again from the menu or with `claude-switcher sessions open <ref>`. `claude-switcher reload` brings older sessions up to date.
+tmux only keeps the session alive: sessions started by claude-switcher have no tmux shortcuts, menus or status bar, so every key and click goes to Claude. Scrolling and your own left-click bindings from `~/.tmux.conf` still work. In fullscreen Claude does the highlighting and copying; outside it (`/tui default`) tmux still does. Close the window to leave a session running, and open it again from the menu or with `claude-switcher sessions open <ref>`. `claude-switcher reload` brings older sessions up to date.
 
 tmux sessions started by claude-switcher turn on `allow-passthrough` and `focus-events`, which the pictures need. With `allow-passthrough`, programs in the session can send escape sequences straight to the terminal. A session started before this needs both options set, a detach and attach, and a restart of Claude.
 

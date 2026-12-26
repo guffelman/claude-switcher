@@ -11,6 +11,7 @@ func TestPaneBindingsKeepsOnlyScrollingSelectingAndLeftClicks(t *testing.T) {
 	got := paneBindings(strings.Join([]string{
 		`bind-key  -T root MouseDown1Pane            select-pane -t = \\; send-keys -M`,
 		`bind-key  -T root S-MouseUp1Pane            run-shell -b "open"`,
+		`bind-key  -T root S-MouseDrag1Pane          copy-mode -M`,
 		`bind-key  -T root WheelUpPane               copy-mode -e`,
 		`bind-key  -T root MouseDown3Pane            display-menu`,
 		`bind-key  -T root M-MouseDown3Pane          display-menu`,
@@ -19,8 +20,11 @@ func TestPaneBindingsKeepsOnlyScrollingSelectingAndLeftClicks(t *testing.T) {
 		`bind-key  -T root MouseDown1Status          switch-client -t =`,
 		`bind-key  -T root F5                        new-window`,
 	}, "\n"))
-	if n := strings.Count(got, "bind-key  -T claude-switcher"); n != 3 {
-		t.Errorf("%d bindings kept, want 3:\n%s", n, got)
+	if n := strings.Count(got, "bind-key  -T claude-switcher"); n != 4 {
+		t.Errorf("%d bindings kept, want 4:\n%s", n, got)
+	}
+	if !strings.HasSuffix(got, "S-MouseDrag1Pane if-shell -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' 'send-keys -M' 'copy-mode -M'\n") {
+		t.Errorf("shift and drag should reach a program that takes the mouse:\n%s", got)
 	}
 	for _, unwanted := range []string{"-T root", "display-menu", "new-pane", "move-pane", "switch-client", "new-window"} {
 		if strings.Contains(got, unwanted) {
