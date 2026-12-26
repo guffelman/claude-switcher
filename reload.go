@@ -209,9 +209,9 @@ func reloadTargets(dirs []string) ([]reloadTarget, error) {
 	}
 	var found []reloadTarget
 	for _, dir := range dirs {
-		for id, live := range sessions.LiveSessions([]string{dir}) {
+		for _, live := range sessions.LiveProcesses([]string{dir}) {
 			if p, ok := panes[live.PID]; ok {
-				found = append(found, reloadTarget{id: id, config: dir, name: p.session, pane: p.id, live: live})
+				found = append(found, reloadTarget{id: live.SessionID, config: dir, name: p.session, pane: p.id, live: live.Live})
 			}
 		}
 	}
@@ -238,13 +238,22 @@ func pickTargets(found []reloadTarget, ref string, all bool) ([]reloadTarget, er
 }
 
 func (t reloadTarget) current() (reloadTarget, bool) {
-	for id, live := range sessions.LiveSessions([]string{t.config}) {
+	for _, live := range sessions.LiveProcesses([]string{t.config}) {
 		if live.PID == t.live.PID {
-			t.id, t.live = id, live
+			t.id, t.live = live.SessionID, live.Live
 			return t, true
 		}
 	}
 	return t, false
+}
+
+func (t reloadTarget) sharedWith() string {
+	for _, live := range sessions.LiveProcesses([]string{t.config}) {
+		if live.SessionID == t.id && live.PID != t.live.PID {
+			return cmp.Or(live.Tmux, "process "+strconv.Itoa(live.PID))
+		}
+	}
+	return ""
 }
 
 func (t reloadTarget) blocked() (string, promptBox) {
@@ -412,6 +421,10 @@ func reloadAll(targets []reloadTarget, wait bool, out io.Writer) error {
 			now, alive := t.current()
 			if !alive {
 				fmt.Fprintf(out, "closed    %s\n", t.label())
+				continue
+			}
+			if other := now.sharedWith(); other != "" {
+				fmt.Fprintf(out, "skipped   %s: the same conversation is also open in %s; close one of them first\n", now.label(), other)
 				continue
 			}
 			why, box := now.blocked()
