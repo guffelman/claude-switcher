@@ -119,6 +119,15 @@ const remembered = <T,>() => {
   }
 }
 
+const firstFile = async ($: EngineInterface, place: string[]) => {
+  for (const path of place) {
+    const stat = await $.fs.stat(path).catch(() => undefined)
+    if (stat?.kind === 'file') return { path, key: `${path}\n${stat.mtimeMs}\n${stat.size}` }
+  }
+
+  return undefined
+}
+
 const shapes = remembered<Shape>()
 const pngs = remembered<string>()
 
@@ -128,12 +137,9 @@ export const register: Register = on => {
     if (!/\.\w{3,4}/.test(e.props.text)) return reply
 
     const home = (await $.env.get('HOME')) ?? ''
-    const paths = imagePaths(e.props.text, await $.session.cwd(), home)
-    const stats = await Promise.all(paths.map(path => $.fs.stat(path).catch(() => undefined)))
-    const shown = paths.flatMap((path, i) => {
-      const stat = stats[i]
-      return stat?.kind === 'file' ? [{ path, key: `${path}\n${stat.mtimeMs}\n${stat.size}` }] : []
-    })
+    const places = imagePaths(e.props.text, await $.session.cwd(), home)
+    const files = await Promise.all(places.map(place => firstFile($, place)))
+    const shown = [...new Map(files.flatMap(file => (file ? [[file.path, file] as const] : []))).values()]
     const drawn = (
       await Promise.all(
         shown.slice(0, MAX_IMAGES).map(async ({ path, key }) => {
