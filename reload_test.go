@@ -150,3 +150,23 @@ func TestProcessLaunchReadsArgumentsAndEnvironment(t *testing.T) {
 		t.Errorf("args = %q, want %q; %d variables", args, os.Args, len(env))
 	}
 }
+
+func TestForceReloadSkipsWorkAndDraftsOnly(t *testing.T) {
+	for _, c := range []struct {
+		box    promptBox
+		normal string
+		forced string
+	}{
+		{promptBox{found: true, mode: "auto"}, "", ""},
+		{promptBox{found: true, draft: true, mode: "auto"}, "it holds an unsent message", ""},
+		{promptBox{}, "a question or menu is open", "a question or menu is open"},
+		{promptBox{found: true}, "its permission mode cannot be read from the screen", "its permission mode cannot be read from the screen"},
+	} {
+		if got := c.box.blocked(false); got != c.normal {
+			t.Errorf("%+v: %q, want %q", c.box, got, c.normal)
+		}
+		if got := c.box.blocked(true); got != c.forced {
+			t.Errorf("%+v forced: %q, want %q", c.box, got, c.forced)
+		}
+	}
+}

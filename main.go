@@ -51,7 +51,7 @@ usage:
                                           run claude remote-control for a profile in tmux, or list them
   claude-switcher sessions [command]     list, summarize, open, move, merge and delete sessions
                                           on every profile and configured machine (sessions help)
-  claude-switcher reload [<session id>|--all] [--no-wait]
+  claude-switcher reload [<session id>|--all] [--no-wait|--force]
                                           restart running sessions in place, in the same tmux pane and
                                           conversation, to pick up new settings, plugins or versions
   claude-switcher init <shell>           shell setup: zsh, bash, sh, fish, powershell
