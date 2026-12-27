@@ -169,7 +169,7 @@ This restarts Claude in the same tmux pane and conversation, so new settings, pl
 
 ### Images in replies
 
-The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. 
+The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. It also draws the images Claude sends as files, under the row that sends them. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. 
 
 A bare file name is looked for in the folders the reply names, nearest first, and in the session's directory. Claude Code can replace a message written between two tool calls with a summary, marked `· summary`. If the summary leaves out the path, no picture is drawn, because the original text never reaches this computer.
 
