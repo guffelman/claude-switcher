@@ -66,6 +66,41 @@ test('draws a picture named after its folder', async ($, on) => {
   await ui.unmount()
 })
 
+const sent = (tool: string, output: unknown, isErrored = false) =>
+  ({
+    plugin: 'inline-images',
+    component: 'ToolResult',
+    surface: 'terminal',
+    requestId: 'sent',
+    viewport: { columns: 100, rows: 40 },
+    props: { tool_use_id: 'sent', tool, output, isErrored, onScreen: SEEN },
+  }) as const
+
+const attached = (...paths: string[]) => ({ attachments: paths.map(path => ({ path, size: 900, isImage: true })) })
+
+test('draws the pictures Claude sends as files', async ($, on) => {
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 900, mtimeMs: 11, isLink: false, version: 1 } }))
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: '  pixelWidth: 1600\n  pixelHeight: 1700\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+
+  const ui = await $.ui.mount(sent('SendUserFile', attached('/pics/tunnel one.png', '/pics/notes.pdf', '/pics/weather.png')))
+  expect(await ui.find({ type: 'Button', key: '/pics/tunnel one.png' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: '/pics/weather.png' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: '/pics/notes.pdf' })).toBeUndefined()
+  await ui.unmount()
+
+  for (const other of [sent('Bash', attached('/pics/a.png')), sent('SendUserFile', 'refused', true), sent('SendUserFile', undefined)]) {
+    const plain = await $.ui.mount(other)
+    expect(await plain.find({ type: 'Image' })).toBeUndefined()
+    await plain.unmount()
+  }
+})
+
 test('draws a picture that opens in Preview', async ($, on) => {
   const ran: string[][] = []
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))

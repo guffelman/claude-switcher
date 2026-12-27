@@ -4,6 +4,7 @@ const BARE = new RegExp(`(?:^|[\\s(\\[*_:])((?:file://|~/|\\.{0,2}/)?[^\\s\`"'()
 const QUOTED_FOLDER = /`([^`\n]*\/[^`\n]*)`|"([^"\n]*\/[^"\n]*)"/g
 const BARE_FOLDER = /(?:^|[\s(\[*_:])((?:~\/|\/(?!\/))[^\s`"'()<>\[\]*:]*)/gm
 const MAX_FOLDERS = 8
+const PICTURE = new RegExp(`\\.${EXT}$`, 'i')
 
 const decoded = (path: string) => {
   try {
@@ -68,4 +69,11 @@ export const imagePaths = (text: string, cwd: string, home: string): string[][] 
   })
 
   return [...new Map(places.map(place => [place.join('\n'), place])).values()]
+}
+
+export const sentPaths = (output: unknown): string[][] => {
+  const { attachments } = (output ?? {}) as { attachments?: unknown }
+  if (!Array.isArray(attachments)) return []
+
+  return attachments.flatMap(({ path }: { path?: unknown }) => (typeof path === 'string' && path.startsWith('/') && PICTURE.test(path) ? [[path]] : []))
 }

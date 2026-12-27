@@ -1,6 +1,6 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderInputOf, RenderElement } from 'claude-code'
 
-import { imagePaths } from './paths'
+import { imagePaths, sentPaths } from './paths'
 import { isGif, isMoving, pause, playOf, probe, seen, start, still } from './player'
 
 const MAX_IMAGES = 4
@@ -131,83 +131,94 @@ const firstFile = async ($: EngineInterface, place: string[]) => {
 const shapes = remembered<Shape>()
 const pngs = remembered<string>()
 
+type Row = RenderInputOf<'AssistantMessage' | 'ToolResult', 'terminal'>
+
+const withPictures = async ($: EngineInterface, e: Row, reply: RenderElement, places: string[][]) => {
+  const files = await Promise.all(places.map(place => firstFile($, place)))
+  const shown = [...new Map(files.flatMap(file => (file ? [[file.path, file] as const] : []))).values()]
+  const drawn = (
+    await Promise.all(
+      shown.slice(0, MAX_IMAGES).map(async ({ path, key }) => {
+        const shape = await shapes(key, () => measure($, path))
+        if (!shape) return undefined
+        const play = shape.seconds === undefined ? undefined : playOf(`${e.requestId}\n${key}`, path)
+        if (play) seen(play, Boolean(e.props.onScreen))
+        if (!e.props.onScreen) return { shape, play, png: undefined }
+        const png = play?.frame ?? (await pngs(key, () => encode($, shape)))
+        return png ? { shape, play, png } : undefined
+      }),
+    )
+  ).filter(found => found !== undefined)
+  if (drawn.length === 0) return reply
+
+  const { Box, Button, Image, Text } = $.ui.resolve(e)
+  const room = (e.viewport?.columns ?? 80) - 6
+
+  return (
+    <Box flexDirection="column">
+      {reply}
+      {drawn.map(({ shape, play, png }) => {
+        const { path, mac, seconds } = shape
+        const { columns, rows } = fit(shape, room)
+        if (!png) return <Box key={`room:${path}`} width={columns} height={rows + (play && !isGif(path) ? 1 : 0)} />
+
+        const site = { requestId: e.requestId, key: `moving:${path}`, path, ...frameSize(shape) }
+        if (play?.state === 'waiting') start($, site, play, false)
+        if (play && !isGif(path)) {
+          const label = play.state === 'playing' ? '❚❚ pause' : play.state === 'done' ? '▶ again' : '▶ play'
+          return (
+            <Box key={path} flexDirection="column">
+              <Button
+                key={path}
+                plain
+                onPress={() => {
+                  if (play.state === 'playing') pause(play)
+                  else start($, site, play, true)
+                  $.ui.invalidate('ui.render')
+                }}
+              >
+                <Box flexDirection="column">
+                  <Image key={site.key} source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
+                  <Text dimColor>{`${label} · ${clock(seconds ?? 0)}`}</Text>
+                </Box>
+              </Button>
+            </Box>
+          )
+        }
+
+        const picture = <Image {...(play ? { key: site.key } : {})} source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
+        if (!mac) return <Box key={path}>{picture}</Box>
+
+        return (
+          <Button
+            key={path}
+            plain
+            onPress={async () => {
+              await $.process.run(['/usr/bin/open', '-a', 'Preview', path])
+            }}
+          >
+            <Box flexDirection="column">
+              {picture}
+            </Box>
+          </Button>
+        )
+      })}
+    </Box>
+  )
+}
+
 export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage', surface: 'terminal' }, async ($, e, next) => {
     const reply = await next(e)
     if (!/\.\w{3,4}/.test(e.props.text)) return reply
-
     const home = (await $.env.get('HOME')) ?? ''
-    const places = imagePaths(e.props.text, await $.session.cwd(), home)
-    const files = await Promise.all(places.map(place => firstFile($, place)))
-    const shown = [...new Map(files.flatMap(file => (file ? [[file.path, file] as const] : []))).values()]
-    const drawn = (
-      await Promise.all(
-        shown.slice(0, MAX_IMAGES).map(async ({ path, key }) => {
-          const shape = await shapes(key, () => measure($, path))
-          if (!shape) return undefined
-          const play = shape.seconds === undefined ? undefined : playOf(`${e.requestId}\n${key}`, path)
-          if (play) seen(play, Boolean(e.props.onScreen))
-          if (!e.props.onScreen) return { shape, play, png: undefined }
-          const png = play?.frame ?? (await pngs(key, () => encode($, shape)))
-          return png ? { shape, play, png } : undefined
-        }),
-      )
-    ).filter(found => found !== undefined)
-    if (drawn.length === 0) return reply
 
-    const { Box, Button, Image, Text } = $.ui.resolve(e)
-    const room = (e.viewport?.columns ?? 80) - 6
+    return withPictures($, e, reply, imagePaths(e.props.text, await $.session.cwd(), home))
+  })
+  on('ui.render', { component: 'ToolResult', surface: 'terminal' }, async ($, e, next) => {
+    const reply = await next(e)
+    if (e.props.tool !== 'SendUserFile' || e.props.isErrored) return reply
 
-    return (
-      <Box flexDirection="column">
-        {reply}
-        {drawn.map(({ shape, play, png }) => {
-          const { path, mac, seconds } = shape
-          const { columns, rows } = fit(shape, room)
-          if (!png) return <Box key={`room:${path}`} width={columns} height={rows + (play && !isGif(path) ? 1 : 0)} />
-
-          const site = { requestId: e.requestId, key: `moving:${path}`, path, ...frameSize(shape) }
-          if (play?.state === 'waiting') start($, site, play, false)
-          if (play && !isGif(path)) {
-            const label = play.state === 'playing' ? '❚❚ pause' : play.state === 'done' ? '▶ again' : '▶ play'
-            return (
-              <Box key={path} flexDirection="column">
-                <Button
-                  key={path}
-                  plain
-                  onPress={() => {
-                    if (play.state === 'playing') pause(play)
-                    else start($, site, play, true)
-                    $.ui.invalidate('ui.render')
-                  }}
-                >
-                  <Box flexDirection="column">
-                    <Image key={site.key} source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
-                    <Text dimColor>{`${label} · ${clock(seconds ?? 0)}`}</Text>
-                  </Box>
-                </Button>
-              </Box>
-            )
-          }
-
-          const picture = <Image {...(play ? { key: site.key } : {})} source={{ png }} alt={path.slice(path.lastIndexOf('/') + 1)} columns={columns} rows={rows} />
-          if (!mac) return <Box key={path}>{picture}</Box>
-
-          return (
-            <Button
-              key={path}
-              plain
-              onPress={async () => {
-                await $.process.run(['/usr/bin/open', '-a', 'Preview', path])
-              }}
-            >
-              <Box flexDirection="column">
-                {picture}
-              </Box>
-            </Button>
-          )
-        })}
-      </Box>
-    )
+    return withPictures($, e, reply, sentPaths(e.props.output))
   })
 }
