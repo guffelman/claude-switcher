@@ -3,7 +3,8 @@ import type { TestBody } from 'claude-code/testing'
 
 import { imagePaths } from '../hooks/paths'
 
-const paths = (text: string) => imagePaths(text, '/work', '/home/me')
+const places = (text: string) => imagePaths(text, '/work', '/home/me')
+const paths = (text: string) => places(text).map(([first]) => first)
 
 const SEEN = { first: 0, last: 20, of: 21 }
 
@@ -28,6 +29,76 @@ test('finds the ways a reply writes a path', async () => {
 test('leaves web addresses and other files alone', async () => {
   expect(paths('https://x.dev/a.png [b](https://x.dev/b.png) `https://x.dev/c.png`')).toEqual([])
   expect(paths('main.go a.png.bak /tmp/png notes.md')).toEqual([])
+})
+
+test('looks for a bare name in the folder the reply names', async () => {
+  expect(places('Both are in `/repo/reports/`: `map-1.png` and `map-2.png`.')).toEqual([
+    ['/repo/reports/map-1.png', '/work/map-1.png'],
+    ['/repo/reports/map-2.png', '/work/map-2.png'],
+  ])
+  expect(places("It's saved in `/home/me/Pictures/banners` as `v.gif` (5.7 MB)")).toEqual([['/home/me/Pictures/banners/v.gif', '/work/v.gif']])
+  expect(places('Saved a.png in ~/Pictures.')).toEqual([['/work/a.png', '/home/me/Pictures/a.png']])
+  expect(places('`/one/`: `a.png`, then `out/two/`: `b.png`')).toEqual([
+    ['/one/a.png', '/work/a.png', '/work/out/two/a.png'],
+    ['/work/out/two/b.png', '/one/b.png', '/work/b.png'],
+  ])
+  expect(places('`/tmp/x/a.png` and `b.png`')).toEqual([['/tmp/x/a.png'], ['/tmp/x/b.png', '/work/b.png']])
+  expect(places('See https://x.dev/files/ and `https://x.dev/more/` for `a.png`')).toEqual([['/work/a.png']])
+  expect(places('In `/repo/`: `out/a.png`')).toEqual([['/work/out/a.png', '/repo/out/a.png']])
+})
+
+test('draws a picture named after its folder', async ($, on) => {
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', (_, e) => {
+    if (e.path.endsWith('.png') && !e.path.startsWith('/repo/reports/') && !e.path.includes('claude-inline-')) throw new Error('fs.stat failed: ENOENT')
+    return { value: { kind: 'file', size: 900, mtimeMs: 7, isLink: false, version: 1 } }
+  })
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: '  pixelWidth: 1600\n  pixelHeight: 1700\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+
+  const ui = await $.ui.mount(reply('It is in `/repo/reports/`: `map-1.png`.'))
+  expect(await ui.find({ type: 'Button', key: '/repo/reports/map-1.png' })).toBeDefined()
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ alt: 'map-1.png' })
+  await ui.unmount()
+})
+
+const sent = (tool: string, output: unknown, isErrored = false) =>
+  ({
+    plugin: 'inline-images',
+    component: 'ToolResult',
+    surface: 'terminal',
+    requestId: 'sent',
+    viewport: { columns: 100, rows: 40 },
+    props: { tool_use_id: 'sent', tool, output, isErrored, onScreen: SEEN },
+  }) as const
+
+const attached = (...paths: string[]) => ({ attachments: paths.map(path => ({ path, size: 900, isImage: true })) })
+
+test('draws the pictures Claude sends as files', async ($, on) => {
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : '/tmp' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 900, mtimeMs: 11, isLink: false, version: 1 } }))
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' } }))
+  on('fs.remove', () => ({ value: undefined }))
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: '  pixelWidth: 1600\n  pixelHeight: 1700\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+
+  const ui = await $.ui.mount(sent('SendUserFile', attached('/pics/tunnel one.png', '/pics/notes.pdf', '/pics/weather.png')))
+  expect(await ui.find({ type: 'Button', key: '/pics/tunnel one.png' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: '/pics/weather.png' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: '/pics/notes.pdf' })).toBeUndefined()
+  await ui.unmount()
+
+  for (const other of [sent('Bash', attached('/pics/a.png')), sent('SendUserFile', 'refused', true), sent('SendUserFile', undefined)]) {
+    const plain = await $.ui.mount(other)
+    expect(await plain.find({ type: 'Image' })).toBeUndefined()
+    await plain.unmount()
+  }
 })
 
 test('draws a picture that opens in Preview', async ($, on) => {

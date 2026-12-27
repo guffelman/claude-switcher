@@ -169,7 +169,9 @@ This restarts Claude in the same tmux pane and conversation, so new settings, pl
 
 ### Images in replies
 
-The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. 
+The `inline-images` mod in `mods/` draws the images a reply names under the reply, in Ghostty or kitty. It also draws the images Claude sends as files, under the row that sends them. On macOS clicking a picture opens it in Preview. On Linux, including over SSH, `claude-switcher` must be on your `PATH`, and HEIC and SVG files are not drawn. Inside tmux Claude Code sends the mounted pictures again whenever the window gains focus, so the mod mounts only the ones on screen and keeps each under 100 KB, using `claude-switcher` from your `PATH` to cut colors before size. 
+
+A bare file name is looked for in the folders the reply names, nearest first, and in the session's directory. Claude Code can replace a message written between two tool calls with a summary, marked `· summary`. If the summary leaves out the path, no picture is drawn, because the original text never reaches this computer.
 
 GIFs play three times by themselves, then stop. Videos (mp4, m4v, mov, webm, mkv, avi) show their first frame until you click them; click again to pause. There is no sound. Both need `ffmpeg` and `claude-switcher` on your `PATH`. A separate `claude-switcher video-frames` process decodes them at 10 frames a second and keeps each frame under 30 KB, by lowering its resolution when it has to. At most two play at once, nothing plays off screen, and frames pause while you type.
 
