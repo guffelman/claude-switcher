@@ -150,3 +150,43 @@ func TestProcessLaunchReadsArgumentsAndEnvironment(t *testing.T) {
 		t.Errorf("args = %q, want %q; %d variables", args, os.Args, len(env))
 	}
 }
+
+func TestForceReloadSkipsWorkAndDraftsOnly(t *testing.T) {
+	for _, c := range []struct {
+		box    promptBox
+		normal string
+		forced string
+	}{
+		{promptBox{found: true, mode: "auto"}, "", ""},
+		{promptBox{found: true, draft: true, mode: "auto"}, "it holds an unsent message", ""},
+		{promptBox{}, "a question or menu is open", "a question or menu is open"},
+		{promptBox{found: true}, "its permission mode cannot be read from the screen", "its permission mode cannot be read from the screen"},
+	} {
+		if got := c.box.blocked(false); got != c.normal {
+			t.Errorf("%+v: %q, want %q", c.box, got, c.normal)
+		}
+		if got := c.box.blocked(true); got != c.forced {
+			t.Errorf("%+v forced: %q, want %q", c.box, got, c.forced)
+		}
+	}
+}
+
+func TestReloadMessageIsSentOnceAndOnlyToAConversation(t *testing.T) {
+	args, err := reloadArgs(strings.Fields("--add-dir /a /b"), "ID", "auto", "")
+	must(t, err)
+	sent := withMessage(args, "ID", "keep going; please")
+	if want := []string{"--add-dir", "/a", "/b", "--permission-mode", "auto", "--resume", "ID", "--", "keep going; please"}; !slices.Equal(sent, want) {
+		t.Errorf("got %q, want %q", sent, want)
+	}
+	again, err := reloadArgs(sent, "ID", "auto", "")
+	must(t, err)
+	if !slices.Equal(again, args) {
+		t.Errorf("the next reload repeats the message: %q", again)
+	}
+	if got := withMessage(args, "ID", ""); !slices.Equal(got, args) {
+		t.Errorf("no message: %q", got)
+	}
+	if got := withMessage(args, "", "continue"); !slices.Equal(got, args) {
+		t.Errorf("a session with no conversation got a message: %q", got)
+	}
+}
