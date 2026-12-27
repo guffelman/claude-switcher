@@ -86,7 +86,7 @@ func remoteDir(dir string) string {
 func prepareRemote(home string) {
 	exe, _ := os.Executable()
 	path := filepath.SplitList(os.Getenv("PATH"))
-	for _, dir := range []string{filepath.Dir(exe), filepath.Join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"} {
+	for _, dir := range []string{filepath.Dir(exe), filepath.Join(home, ".local", "bin"), filepath.Join(home, ".local", "share", "mise", "shims"), "/opt/homebrew/bin", "/usr/local/bin"} {
 		if fi, err := os.Stat(dir); err == nil && fi.IsDir() && !slices.Contains(path, dir) {
 			path = append(path, dir)
 		}

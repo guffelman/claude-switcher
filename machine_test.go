@@ -293,3 +293,22 @@ func TestRemoteOutputDoesNotWaitForAConnectionLeftOpen(t *testing.T) {
 		t.Errorf("out %q, err %v after %s", out, err, time.Since(began))
 	}
 }
+
+func TestPrepareRemoteFindsToolsALoginShellWould(t *testing.T) {
+	home := t.TempDir()
+	shims := filepath.Join(home, ".local", "share", "mise", "shims")
+	must(t, os.MkdirAll(shims, 0o755))
+	t.Setenv("PATH", "/usr/bin")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_CTYPE", "")
+	t.Setenv("LANG", "C")
+	t.Setenv("TERM", os.Getenv("TERM"))
+	prepareRemote(home)
+	path := filepath.SplitList(os.Getenv("PATH"))
+	if path[0] != "/usr/bin" || !slices.Contains(path, shims) || slices.Contains(path, filepath.Join(home, ".local", "bin")) {
+		t.Errorf("PATH = %v", path)
+	}
+	if runtime.GOOS != "windows" && !strings.Contains(os.Getenv("LC_CTYPE"), "UTF-8") {
+		t.Errorf("LC_CTYPE = %q", os.Getenv("LC_CTYPE"))
+	}
+}
