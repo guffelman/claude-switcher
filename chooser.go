@@ -18,6 +18,8 @@ import (
 type option struct {
 	value, label, note string
 	dim                bool
+	// typed marks the row a paths chooser adds for the text in its filter.
+	typed bool
 }
 
 // chooser is a filterable list. With custom set, typed text that matches no
@@ -29,6 +31,9 @@ type chooser struct {
 	cursor int
 	filter textinput.Model
 	custom bool
+	// paths matches typed paths by prefix and always offers what was typed, so
+	// a new folder is never mistaken for one that looks like it.
+	paths bool
 }
 
 func newChooser(title string, opts []option, current string, custom bool) chooser {
@@ -51,10 +56,21 @@ func (c *chooser) refilter() {
 	q := strings.ToLower(strings.TrimSpace(c.filter.Value()))
 	c.shown = c.shown[:0]
 	type hit struct{ i, score int }
+	if c.paths {
+		c.opts = slices.DeleteFunc(c.opts, func(o option) bool { return o.typed })
+	}
+	typed := strings.TrimSpace(c.filter.Value())
+	rooted := c.paths && (strings.HasPrefix(typed, "/") || strings.HasPrefix(typed, "~") || drivePath.MatchString(typed))
 	var hits []hit
 	for i, o := range c.opts {
 		if q == "" {
 			c.shown = append(c.shown, i)
+			continue
+		}
+		if rooted {
+			if strings.HasPrefix(strings.ToLower(o.label), q) {
+				c.shown = append(c.shown, i)
+			}
 			continue
 		}
 		if s, _, ok := fuzzyMatch(q, strings.ToLower(o.label+" "+o.note)); ok {
@@ -68,7 +84,27 @@ func (c *chooser) refilter() {
 	for _, h := range hits {
 		c.shown = append(c.shown, h.i)
 	}
+	if c.paths && typed != "" {
+		c.offerTyped(typed, rooted || strings.ContainsAny(typed, `/\`))
+	}
 	c.cursor = min(c.cursor, max(len(c.shown)-1, 0))
+}
+
+// offerTyped puts the row for the typed text first when it is a path, or is
+// exactly a known one, and last when it may be a search.
+func (c *chooser) offerTyped(typed string, isPath bool) {
+	at := slices.IndexFunc(c.shown, func(i int) bool { return c.opts[i].label == typed })
+	if at >= 0 {
+		row := c.shown[at]
+		c.shown = slices.Insert(slices.Delete(c.shown, at, at+1), 0, row)
+		return
+	}
+	c.opts = append(c.opts, option{value: typed, label: typed, note: "as typed", typed: true})
+	at = len(c.shown)
+	if isPath {
+		at = 0
+	}
+	c.shown = slices.Insert(c.shown, at, len(c.opts)-1)
 }
 
 // update handles a key and reports a choice when one is made.
@@ -78,6 +114,13 @@ func (c *chooser) update(k tea.KeyMsg) (value string, chosen bool) {
 		c.cursor = max(c.cursor-1, 0)
 	case "down", "ctrl+n":
 		c.cursor = min(c.cursor+1, max(len(c.shown)-1, 0))
+	case "tab":
+		if c.paths && len(c.shown) > 0 {
+			c.filter.SetValue(c.opts[c.shown[c.cursor]].label)
+			c.filter.CursorEnd()
+			c.cursor = 0
+			c.refilter()
+		}
 	case "enter":
 		if len(c.shown) > 0 {
 			return c.opts[c.shown[c.cursor]].value, true

@@ -39,6 +39,7 @@ const (
 	digestBudget = 200000
 	strayMaxAge  = 24 * time.Hour
 	pressureWait = 30 * time.Second
+	pipeWait     = 2 * time.Second
 )
 
 type engine struct {
@@ -166,7 +167,8 @@ func (e *engine) listLocal() ([]sessions.Session, error) {
 
 	var all []sessions.Session
 	var errs []error
-	for _, st := range e.stores() {
+	stores := e.stores()
+	for _, st := range stores {
 		list, err := sessions.ScanStore(st, known)
 		if err != nil {
 			errs = append(errs, err)
@@ -175,7 +177,15 @@ func (e *engine) listLocal() ([]sessions.Session, error) {
 		all = append(all, list...)
 	}
 
-	live := sessions.LiveSessions(e.configDirs())
+	processes := sessions.LiveProcesses(e.configDirs())
+	live := map[string]sessions.Live{}
+	for _, p := range processes {
+		if p.Tmux == "" {
+			p.Tmux, _ = e.findTmux(p.PID)
+		}
+		live[p.SessionID] = p.Live
+	}
+	listed := map[string]bool{}
 	index := map[string]sessions.Session{}
 	for i := range all {
 		all[i].Machine = e.host
@@ -184,6 +194,14 @@ func (e *engine) listLocal() ([]sessions.Session, error) {
 			all[i].Live = &l
 		}
 		index[all[i].Path] = all[i]
+		listed[all[i].ID] = true
+	}
+	for _, s := range sessions.Unprompted(processes, listed, stores) {
+		s.Machine = e.host
+		if l, ok := live[s.ID]; ok {
+			s.Live = &l
+		}
+		all = append(all, s)
 	}
 	if err := writeJSON(indexPath, index); err != nil {
 		errs = append(errs, err)
@@ -240,10 +258,14 @@ func (e *engine) liveTmux(s sessions.Session) (string, bool) {
 	if s.Live == nil || !e.isLocal(s) {
 		return "", false
 	}
+	return e.findTmux(s.Live.PID)
+}
+
+func (e *engine) findTmux(pid int) (string, bool) {
 	if e.tmuxOf != nil {
-		return e.tmuxOf(s.Live.PID)
+		return e.tmuxOf(pid)
 	}
-	return tmuxSession(s.Live.PID)
+	return tmuxSession(pid)
 }
 
 func (e *engine) listRemote(ctx context.Context, m Machine) ([]sessions.Session, error) {
@@ -298,7 +320,7 @@ func (e *engine) run(ctx context.Context, local, summarize bool, emit func(sessi
 				continue
 			}
 			send(sessionEvent{Event: "session", Session: &s, Key: s.Key()})
-			if e.sendCached(s, send) && summarize && e.model != nil {
+			if s.Size > 0 && e.sendCached(s, send) && summarize && e.model != nil {
 				queue.push(s)
 			}
 		}
@@ -424,11 +446,20 @@ func (e *engine) transcript(ctx context.Context, s sessions.Session) (string, er
 		out, err := remoteOutput(ctx, m, "sessions", "digest", "--budget", strconv.Itoa(transcriptBudget), s.Path)
 		return string(out), err
 	}
-	turns, err := sessions.ReadTurns(s.Path)
+	turns, err := readTurns(s.Path)
 	if err != nil {
 		return "", err
 	}
 	return sessions.Condense(turns, transcriptBudget), nil
+}
+
+// readTurns reads a transcript; an open session nothing was typed in has none yet.
+func readTurns(path string) ([]sessions.Turn, error) {
+	turns, err := sessions.ReadTurns(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return turns, err
 }
 
 func (e *engine) digest(ctx context.Context, s sessions.Session) (string, error) {
@@ -440,7 +471,7 @@ func (e *engine) digest(ctx context.Context, s sessions.Session) (string, error)
 		out, err := remoteOutput(ctx, m, "sessions", "digest", s.Path)
 		return string(out), err
 	}
-	turns, err := sessions.ReadTurns(s.Path)
+	turns, err := readTurns(s.Path)
 	if err != nil {
 		return "", err
 	}
@@ -532,30 +563,43 @@ func remoteOutput(ctx context.Context, m Machine, args ...string) ([]byte, error
 	cmd := remoteCommand(ctx, m, false, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	// A shared connection left in the background may hold stderr open.
+	cmd.WaitDelay = pipeWait
 	out, err := cmd.Output()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			err = remoteError{msg, err}
 		}
-		return nil, fmt.Errorf("%s: %s", m.Name, msg)
+		return nil, fmt.Errorf("%s: %w", m.Name, err)
 	}
 	return out, nil
 }
 
+// remoteError reads as what the other side printed, and unwraps to how it exited.
+type remoteError struct {
+	msg string
+	err error
+}
+
+func (e remoteError) Error() string { return e.msg }
+func (e remoteError) Unwrap() error { return e.err }
+
+// runRemote hands this terminal to a command on another machine.
+func runRemote(ctx context.Context, m Machine, args []string) error {
+	cmd := remoteCommand(ctx, m, true, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
 func remoteCommand(ctx context.Context, m Machine, tty bool, args ...string) *exec.Cmd {
 	b, _ := json.Marshal(args)
-	command := m.Command
-	if command == "" {
-		command = "claude-switcher"
-	}
-	sshArgs := []string{"-o", "ConnectTimeout=8"}
+	sshArgs := append([]string{"-o", "ConnectTimeout=8"}, shareArgs()...)
 	if tty {
 		sshArgs = append(sshArgs, "-t")
 	} else {
 		sshArgs = append(sshArgs, "-o", "BatchMode=yes")
 	}
-	sshArgs = append(sshArgs, m.SSH, command, "rpc", base64.RawURLEncoding.EncodeToString(b))
+	sshArgs = append(sshArgs, m.SSH, m.shellCommand(base64.RawURLEncoding.EncodeToString(b), tty))
 	return exec.CommandContext(ctx, "ssh", sshArgs...)
 }
 

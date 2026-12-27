@@ -135,7 +135,7 @@ func (c *Config) Profile(choice string) (Profile, error) {
 	if !ok {
 		return Profile{}, fmt.Errorf("%s: no provider %q", a.Name, a.Provider)
 	}
-	p := Profile{Name: a.Name, Account: a, Provider: b, Model: cmp.Or(a.Model, b.Model), Mux: cmp.Or(a.Mux, c.Mux, "none"), RemoteControl: a.RemoteControl, models: c.Models, tasks: c.tasks, peers: c.Accounts}
+	p := Profile{Name: a.Name, Account: a, Provider: b, Model: cmp.Or(a.Model, b.Model), Mux: cmp.Or(a.Mux, c.Mux, c.muxFallback, "none"), RemoteControl: a.RemoteControl, models: c.Models, tasks: c.tasks, peers: c.Accounts}
 	if al := c.alias(choice); al != nil {
 		p.Name = al.Name
 		p.Model = cmp.Or(al.Model, p.Model)

@@ -48,6 +48,7 @@ func TestHideTmuxOnARunningSession(t *testing.T) {
 	must(t, err)
 	defer os.RemoveAll(dir)
 	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("HOME", dir)
 	if _, err := tmuxRun("new-session", "-d", "-s", "claude-a-1", "sleep 30", ";", "new-session", "-d", "-s", "claude-a-12", "sleep 30"); err != nil {
 		t.Fatal(err)
 	}

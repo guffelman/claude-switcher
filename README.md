@@ -229,6 +229,7 @@ A `●` marks a session a running `claude` has open: blue while it works, yellow
 | `s` | sort by recent activity, project (rows grouped by directory), machine or size |
 | `a` | cycle the account to open as; `auto` uses the account that owns the session |
 | `space`, `M` | mark sessions, then merge them: a new session starts with each one's summary and the end of its conversation. The originals are kept |
+| `n` | start a new session: pick the machine, the directory (`tab` completes, or type a new one) and whether to start a git repo |
 | `m` | move: file the session under another directory, or `machine:/dir` to move it to another machine |
 | `d` | move the session to the trash |
 | `r` | summarize again |
@@ -239,7 +240,8 @@ A `●` marks a session a running `claude` has open: blue while it works, yellow
 The same actions work from the command line, where `<ref>` is a session id or a unique prefix, optionally `machine:id`:
 
 ```
-claude-switcher sessions list [--json] [--local] [--no-summary] [--model apple|openai|anthropic]
+claude-switcher sessions new [machine:]<dir> [--account a] [--git|--no-git] [-- claude options]
+claude-switcher sessions list [--open] [--json] [--local] [--no-summary] [--model apple|openai|anthropic]
 claude-switcher sessions show <ref>
 claude-switcher sessions open <ref> [--account a] [--window]
 claude-switcher sessions mv <ref> <dir> [--machine m] [--copy]
@@ -250,6 +252,8 @@ claude-switcher sessions prune [--days n] [--yes]
 ```
 
 Sessions open in a running `claude` cannot be trashed or moved, since Claude keeps writing to them. Opening one that runs in a tmux session on this machine attaches to that session (`enter` here, `w` in a new Ghostty window, switching client when already inside tmux) instead of resuming a second copy; opening one that runs outside tmux asks first (`--force` on the command line). Opening a session as an account that cannot see it copies it into that account's store first. Moving a session rewrites the working directory it records, so `claude --resume` picks it up from the new place.
+
+`new` starts Claude in a directory, making it if it is missing. A new or empty directory outside any repo gets a git repo; `--no-git` skips that, and `--git` starts one in a directory that already has files. Your home directory never becomes a repo. Without `--account` it asks which profile to use, on the machine the session runs on. `list --open` shows only the sessions a running `claude` has open.
 
 `prune` clears Remote Control and claude.ai/code of sessions nobody is attached to. For every logged-in profile it lists the claude.ai sessions still marked active, not connected, and quiet for `--days` (default 3), plus finished background sessions on this Mac, then asks before archiving them in claude.ai and running `claude rm` on the background ones. Archived sessions can be restored in claude.ai, and local transcripts stay, so `claude --resume` still finds them. Sessions still running here are counted, never stopped. A profile whose login token has expired is skipped until it is started once. The claude.ai calls are the ones Claude Code itself makes, not a published API, so a Claude Code update may change them.
 
@@ -269,14 +273,26 @@ With a model on this machine, summarizing pauses while macOS reports memory pres
 
 ### Other machines
 
-A machine needs `claude-switcher` installed and ssh key access. Its sessions are listed and read over ssh, and summarized on the machine you run the command on.
+A machine needs a current `claude-switcher` installed and ssh key access. Connect to it with `ssh` once first, so its host key is known.
+
+```
+claude-switcher machine add desktop me@desktop.lan
+claude-switcher machine add devbox me@devbox --as agent   # sessions belong to another user there
+claude-switcher machine                                   # list them and check each one
+claude-switcher sessions list --open
+claude-switcher sessions new desktop:src/idea
+```
+
+`machine add` finds the command there and saves the machine only when it answers. `--as` runs it through `sudo` as that user, without a password. Sessions are listed and read over ssh, and summarized on the machine you run the command on. Opening one that runs in tmux there attaches to it. A session started or resumed over ssh runs in tmux unless that machine's config picks something else, so it keeps going when you disconnect. A directory that is not absolute is taken from the home directory there.
+
+On macOS and Linux the ssh connection to each machine is shared and stays open for 10 minutes, so a key that asks for a touch asks once. The config keeps machines under `sessions`:
 
 ```json
 {
   "accounts": [ ... ],
   "sessions": {
     "model": { "provider": "openai", "baseURL": "http://localhost:11434/v1", "model": "qwen3:8b" },
-    "machines": [ { "name": "desktop", "ssh": "me@desktop.lan", "command": "~/.local/bin/claude-switcher" } ],
+    "machines": [ { "name": "desktop", "ssh": "me@desktop.lan", "command": "~/.local/bin/claude-switcher", "runAs": "agent" } ],
     "stores": [ "~/work/tool/config/projects" ],
     "ignore": [ "~/.other-tool" ]
   }

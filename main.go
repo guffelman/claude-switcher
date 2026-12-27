@@ -49,7 +49,9 @@ usage:
   claude-switcher list                   show profiles
   claude-switcher rc [<profile> [dir] [-- options] | stop <profile> [dir]]
                                           run claude remote-control for a profile in tmux, or list them
-  claude-switcher sessions [command]     list, summarize, open, move, merge and delete sessions
+  claude-switcher machine [add <name> <ssh target> [--as user] | remove <name>]
+                                          other computers whose sessions you can see, open and start
+  claude-switcher sessions [command]     list, start, summarize, open, move, merge and delete sessions
                                           on every profile and configured machine (sessions help)
   claude-switcher reload [<session id>|--all] [--no-wait]
                                           restart running sessions in place, in the same tmux pane and
@@ -78,6 +80,12 @@ func main() {
 }
 
 func run(args []string, out, log io.Writer) error {
+	return dispatch(args, out, log, false)
+}
+
+// dispatch runs a command. One that came over ssh keeps its sessions in tmux
+// by default, so they outlive the connection.
+func dispatch(args []string, out, log io.Writer, remote bool) error {
 	path, err := configPath()
 	if err != nil {
 		return err
@@ -92,6 +100,10 @@ func run(args []string, out, log io.Writer) error {
 	cfg, err := LoadConfig(path)
 	if err != nil {
 		return err
+	}
+
+	if remote {
+		cfg.muxFallback = "tmux"
 	}
 
 	cmd, rest := args[0], args[1:]
@@ -145,6 +157,8 @@ func run(args []string, out, log io.Writer) error {
 		return nil
 	case "rc":
 		return rcCmd(cfg, home, rest, out)
+	case "machine", "machines":
+		return machineCmd(cfg, path, home, rest, out, log)
 	case "sessions":
 		return sessionsCmd(cfg, home, rest, out, log)
 	case "reload":
@@ -169,7 +183,8 @@ func run(args []string, out, log io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return run(decoded, out, log)
+		prepareRemote(home)
+		return dispatch(decoded, out, log, true)
 	case "init":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: init <zsh|bash|sh|fish|powershell>")
@@ -216,7 +231,7 @@ func saveConfig(cfg *Config, path, home string, log io.Writer) error {
 // envProfile runs Claude with the environment as it is: no menu was shown.
 func (c *Config) envProfile() Profile {
 	b, _ := c.Provider(defaultProvider)
-	return Profile{Provider: b, Mux: cmp.Or(c.Mux, "none")}
+	return Profile{Provider: b, Mux: cmp.Or(c.Mux, c.muxFallback, "none")}
 }
 
 func (c *Config) accountProfile(a Account) Profile {

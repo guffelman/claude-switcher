@@ -39,6 +39,8 @@ type Config struct {
 	Sessions SessionConfig     `json:"sessions,omitzero"`
 	// tasks is the folder of task files, next to the config file.
 	tasks string
+	// muxFallback applies when neither the config nor the profile names a multiplexer.
+	muxFallback string
 }
 
 // SessionConfig is read by the sessions command.
@@ -61,8 +63,10 @@ type ModelConfig struct {
 
 // Machine is another computer reached over ssh that has claude-switcher installed.
 type Machine struct {
-	Name    string `json:"name"`
-	SSH     string `json:"ssh"`
+	Name string `json:"name"`
+	SSH  string `json:"ssh"`
+	// RunAs is the user whose sessions these are, when ssh logs in as another one that may sudo.
+	RunAs   string `json:"runAs,omitempty"`
 	Command string `json:"command,omitempty"`
 }
 

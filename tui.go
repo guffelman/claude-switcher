@@ -67,6 +67,7 @@ const (
 	confirming
 	confirmingOpen
 	previewing
+	creating
 )
 
 const (
@@ -134,6 +135,7 @@ type browser struct {
 	tickGen  int
 	listed   bool
 	done     bool
+	form     *placeForm
 	after    func() error
 }
 
@@ -453,6 +455,9 @@ func (b *browser) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if b.mode == previewing {
 		return b.previewKey(k)
 	}
+	if b.mode == creating {
+		return b.formKey(k)
+	}
 	if b.mode != normal {
 		return b.prompt(k)
 	}
@@ -493,20 +498,22 @@ func (b *browser) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if sel != nil {
 			s, acct := sel.s, b.accountName()
-			return b.guardOpen(s, false, func() (tea.Model, tea.Cmd) {
-				b.after = func() error { return b.e.open(context.Background(), s, acct) }
+			return b.guardOpen(s, false, func(force bool) (tea.Model, tea.Cmd) {
+				b.after = func() error { return b.e.open(context.Background(), s, acct, force) }
 				return b, tea.Quit
 			})
 		}
 	case "w":
 		if sel != nil {
 			s, acct := sel.s, b.accountName()
-			return b.guardOpen(s, true, func() (tea.Model, tea.Cmd) {
+			return b.guardOpen(s, true, func(force bool) (tea.Model, tea.Cmd) {
 				return b, func() tea.Msg {
-					return doneMsg{status: "opened " + s.ID[:8] + " in a new window", err: b.e.openWindow(s, acct, s.Live != nil)}
+					return doneMsg{status: "opened " + s.ID[:8] + " in a new window", err: b.e.openWindow(s, acct, force)}
 				}
 			})
 		}
+	case "n":
+		b.startNewForm()
 	case "i":
 		b.inbox = !b.inbox
 		b.refilter()
@@ -586,9 +593,9 @@ func (b *browser) startPrompt(m mode, label, value string) {
 // guardOpen runs open at once for a closed session, attaches to the tmux
 // session one is already running in (here, or in a new window), and asks
 // first for one open in a claude outside tmux.
-func (b *browser) guardOpen(s sessions.Session, window bool, open func() (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
-	if s.Live == nil {
-		return open()
+func (b *browser) guardOpen(s sessions.Session, window bool, open func(force bool) (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
+	if s.Live == nil || !b.e.isLocal(s) && s.Live.Tmux != "" {
+		return open(false)
 	}
 	if name, ok := b.e.liveTmux(s); ok {
 		if window {
@@ -599,7 +606,7 @@ func (b *browser) guardOpen(s sessions.Session, window bool, open func() (tea.Mo
 		b.after = func() error { return attachTmux(name) }
 		return b, tea.Quit
 	}
-	b.pending = open
+	b.pending = func() (tea.Model, tea.Cmd) { return open(true) }
 	b.startPrompt(confirmingOpen, fmt.Sprintf("already open in claude (pid %d, %s); open a second copy anyway? y/n ", s.Live.PID, s.Live.Status), "")
 	return b, nil
 }
@@ -710,6 +717,9 @@ func (b *browser) View() string {
 	if b.mode == previewing {
 		top := accent.Render(b.pvTitle) + dim.Render(fmt.Sprintf("  %d%%  ·  j/k pgup/pgdn g/G scroll · t or esc close", int(b.preview.ScrollPercent()*100)))
 		return truncateWidth(top, b.width) + "\n" + b.preview.View()
+	}
+	if b.mode == creating {
+		return b.formView()
 	}
 	var out strings.Builder
 	out.WriteString(b.header())
@@ -1024,7 +1034,7 @@ func (b *browser) footer() string {
 	if b.status != "" {
 		return truncateWidth(b.status, b.width)
 	}
-	return dim.Render(truncateWidth("enter open · w window · t transcript · / search · i inbox · s sort · o tmux first · a account · space mark · M merge · m move · d trash · r redo · h automated · q quit", b.width))
+	return dim.Render(truncateWidth("enter open · n new · w window · t transcript · / search · i inbox · s sort · o tmux first · a account · space mark · M merge · m move · d trash · r redo · h automated · q quit", b.width))
 }
 
 func wrap(s string, width int) []string {

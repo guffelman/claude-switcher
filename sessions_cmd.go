@@ -23,7 +23,10 @@ import (
 const sessionsUsage = `usage: claude-switcher sessions [command]
 
   (none)                          browse every session, summaries fill in as they finish
-  list [--json] [--local] [--no-summary] [--model apple|openai|anthropic]
+  new [machine:]<dir> [--account a] [--git|--no-git] [-- claude options]
+                                  start a session there; a missing directory is made, and a new or
+                                  empty one gets a git repo unless --no-git
+  list [--open] [--json] [--local] [--no-summary] [--model apple|openai|anthropic]
   show <ref>                      details and summary (summarizes it if needed)
   open <ref> [--account a] [--window] [--force]
                                   resume in this terminal, or a new Ghostty window
@@ -59,6 +62,12 @@ func sessionsCmd(cfg *Config, home string, args []string, out, log io.Writer) er
 	switch cmd {
 	case "list":
 		return listCmd(ctx, e, rest, out)
+	case "new":
+		n, err := e.parseNew(rest)
+		if err != nil {
+			return err
+		}
+		return e.startNew(ctx, n, log)
 	case "show":
 		return showCmd(ctx, e, rest, out)
 	case "digest":
@@ -73,7 +82,7 @@ func sessionsCmd(cfg *Config, home string, args []string, out, log io.Writer) er
 				fmt.Fprint(out, text)
 				return err
 			}
-			turns, err := sessions.ReadTurns(s[0].Path)
+			turns, err := readTurns(s[0].Path)
 			fmt.Fprint(out, sessions.Condense(turns, *budget))
 			return err
 		})
@@ -124,12 +133,13 @@ func listCmd(ctx context.Context, e *engine, args []string, out io.Writer) error
 	asJSON := fs.Bool("json", false, "")
 	local := fs.Bool("local", false, "")
 	noSummary := fs.Bool("no-summary", false, "")
+	open := fs.Bool("open", false, "")
 	provider := fs.String("model", "", "")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	enc := json.NewEncoder(out)
-	summarize := !*noSummary
+	summarize := !*noSummary && !*open
 	if summarize {
 		if err := e.useModel(*provider); err != nil {
 			summarize = false
@@ -144,6 +154,9 @@ func listCmd(ctx context.Context, e *engine, args []string, out io.Writer) error
 
 	rows := map[string]*sessions.Session{}
 	e.run(ctx, *local, summarize, func(ev sessionEvent) {
+		if *open && (ev.Event == "summary" || ev.Session != nil && ev.Session.Live == nil) {
+			return
+		}
 		if *asJSON {
 			enc.Encode(ev)
 			return
@@ -151,6 +164,9 @@ func listCmd(ctx context.Context, e *engine, args []string, out io.Writer) error
 		switch ev.Event {
 		case "session":
 			rows[ev.Key] = ev.Session
+			if *open {
+				fmt.Fprintf(out, "%-6s ", ev.Session.Live.Status)
+			}
 			fmt.Fprintln(out, row(*ev.Session))
 		case "summary":
 			if s := rows[ev.Key]; s != nil && !ev.Stale {
@@ -273,7 +289,7 @@ func openCmd(ctx context.Context, e *engine, args []string) error {
 		return err
 	}
 	return withRef(ctx, e, fs.Args(), 1, func(list []sessions.Session) error {
-		if l := list[0].Live; l != nil && !*force {
+		if l := list[0].Live; l != nil && !*force && e.isLocal(list[0]) {
 			if name, ok := e.liveTmux(list[0]); ok {
 				if *window {
 					return attachTmuxWindow(name)
@@ -285,7 +301,7 @@ func openCmd(ctx context.Context, e *engine, args []string) error {
 		if *window {
 			return e.openWindow(list[0], *account, *force)
 		}
-		return e.open(ctx, list[0], *account)
+		return e.open(ctx, list[0], *account, *force)
 	})
 }
 
@@ -338,7 +354,7 @@ func refs(ctx context.Context, e *engine, args []string, n int, exact bool, fn f
 // resolve finds a session by [machine:]id-prefix or [machine:]transcript path.
 func (e *engine) resolve(ctx context.Context, ref string, exact bool) (sessions.Session, error) {
 	machine, id := e.host, ref
-	if m, rest, found := strings.Cut(ref, ":"); found && !strings.HasPrefix(ref, "/") {
+	if m, rest := splitTarget(ref); m != "" {
 		machine, id = m, rest
 	}
 	var list []sessions.Session
@@ -524,17 +540,19 @@ func (e *engine) accountFor(s sessions.Session, name string) (Account, sessions.
 }
 
 // open resumes a session in this terminal, copying it into the account's
-// store first if that account cannot see it.
-func (e *engine) open(ctx context.Context, s sessions.Session, account string) error {
+// store first if that account cannot see it. On another machine, one running
+// in tmux there is attached to unless force asks for a second copy.
+func (e *engine) open(ctx context.Context, s sessions.Session, account string, force bool) error {
 	if !e.isLocal(s) {
 		m, _ := e.machine(s.Machine)
-		args := []string{"sessions", "open", s.Path, "--force"}
+		args := []string{"sessions", "open", s.Path}
+		if force {
+			args = append(args, "--force")
+		}
 		if account != "" {
 			args = append(args, "--account", account)
 		}
-		cmd := remoteCommand(ctx, m, true, args...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		return cmd.Run()
+		return runRemote(ctx, m, args)
 	}
 	a, st, err := e.accountFor(s, account)
 	if err != nil {
