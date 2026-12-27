@@ -170,3 +170,23 @@ func TestForceReloadSkipsWorkAndDraftsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestReloadMessageIsSentOnceAndOnlyToAConversation(t *testing.T) {
+	args, err := reloadArgs(strings.Fields("--add-dir /a /b"), "ID", "auto", "")
+	must(t, err)
+	sent := withMessage(args, "ID", "keep going; please")
+	if want := []string{"--add-dir", "/a", "/b", "--permission-mode", "auto", "--resume", "ID", "--", "keep going; please"}; !slices.Equal(sent, want) {
+		t.Errorf("got %q, want %q", sent, want)
+	}
+	again, err := reloadArgs(sent, "ID", "auto", "")
+	must(t, err)
+	if !slices.Equal(again, args) {
+		t.Errorf("the next reload repeats the message: %q", again)
+	}
+	if got := withMessage(args, "ID", ""); !slices.Equal(got, args) {
+		t.Errorf("no message: %q", got)
+	}
+	if got := withMessage(args, "", "continue"); !slices.Equal(got, args) {
+		t.Errorf("a session with no conversation got a message: %q", got)
+	}
+}

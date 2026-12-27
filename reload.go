@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	reloadUsage     = "usage: reload [<session id>|--all] [--no-wait|--force]"
+	reloadUsage     = "usage: reload [<session id>|--all] [--no-wait|--force] [--message <text>]"
 	reloadExitWait  = 15 * time.Second
 	reloadStartWait = 60 * time.Second
 	reloadPoll      = 500 * time.Millisecond
@@ -107,6 +107,18 @@ var footerModes = []struct{ text, mode string }{
 	{"⏵⏵ bypass permissions on", "bypassPermissions"},
 	{"⏵⏵ don't ask on", "dontAsk"},
 	{"⏸ manual mode on", "manual"},
+}
+
+type reloadOptions struct {
+	wait, force bool
+	message     string
+}
+
+func withMessage(args []string, id, message string) []string {
+	if id == "" || message == "" {
+		return args
+	}
+	return append(slices.Clone(args), "--", message)
 }
 
 type promptBox struct {
@@ -275,12 +287,16 @@ func (t reloadTarget) terminalKnown() bool {
 	return err == nil && strings.TrimSpace(out) != ""
 }
 
-func (t reloadTarget) reloadWhenOpened() error {
+func (t reloadTarget) reloadWhenOpened(message string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	command := tmuxShellWord(exe) + " reload " + tmuxShellWord(t.name) + " >/dev/null 2>&1"
+	command := tmuxShellWord(exe) + " reload " + tmuxShellWord(t.name)
+	if message != "" {
+		command += " " + tmuxShellWord("--message="+message)
+	}
+	command += " >/dev/null 2>&1"
 	if config := os.Getenv("CLAUDE_SWITCHER_CONFIG"); config != "" {
 		command = "CLAUDE_SWITCHER_CONFIG=" + tmuxShellWord(config) + " " + command
 	}
@@ -397,7 +413,7 @@ func hasPrompt(path string) (bool, error) {
 	}
 }
 
-func (t reloadTarget) reload(box promptBox) error {
+func (t reloadTarget) reload(box promptBox, message string) error {
 	args, env, err := processLaunch(t.live.PID)
 	if err != nil {
 		return err
@@ -435,7 +451,7 @@ func (t reloadTarget) reload(box promptBox) error {
 		return err
 	}
 	respawn := []string{"respawn-pane", "-t", t.pane, "-c", strings.ReplaceAll(cwd, "#", "##"), tmuxLiteral(exe), "pane-exec", file, tmuxLiteral(path)}
-	for _, a := range next {
+	for _, a := range withMessage(next, id, message) {
 		respawn = append(respawn, tmuxLiteral(a))
 	}
 	if strings.HasPrefix(t.name, "claude-") {
@@ -510,7 +526,7 @@ func until(limit time.Duration, done func() bool) bool {
 	return done()
 }
 
-func reloadAll(targets []reloadTarget, wait, force bool, out io.Writer) error {
+func reloadAll(targets []reloadTarget, opts reloadOptions, out io.Writer) error {
 	said, failed := map[int]string{}, 0
 	for len(targets) > 0 {
 		var later []reloadTarget
@@ -525,7 +541,7 @@ func reloadAll(targets []reloadTarget, wait, force bool, out io.Writer) error {
 				continue
 			}
 			if !now.opened() {
-				if err := now.reloadWhenOpened(); err != nil {
+				if err := now.reloadWhenOpened(opts.message); err != nil {
 					failed++
 					fmt.Fprintf(out, "failed    %s: %v\n", now.label(), err)
 					continue
@@ -533,12 +549,12 @@ func reloadAll(targets []reloadTarget, wait, force bool, out io.Writer) error {
 				fmt.Fprintf(out, "later     %s: reloads when you next open it\n", now.label())
 				continue
 			}
-			why, box := now.blocked(force)
+			why, box := now.blocked(opts.force)
 			if why != "" {
 				if said[now.live.PID] != why {
 					said[now.live.PID] = why
 					word := "waiting  "
-					if !wait {
+					if !opts.wait {
 						word = "skipped  "
 					}
 					fmt.Fprintf(out, "%s %s: %s\n", word, now.label(), why)
@@ -546,14 +562,14 @@ func reloadAll(targets []reloadTarget, wait, force bool, out io.Writer) error {
 				later = append(later, now)
 				continue
 			}
-			if err := now.reload(box); err != nil {
+			if err := now.reload(box, opts.message); err != nil {
 				failed++
 				fmt.Fprintf(out, "failed    %s: %v\n", now.label(), err)
 				continue
 			}
 			fmt.Fprintf(out, "reloaded  %s\n", now.label())
 		}
-		if !wait {
+		if !opts.wait {
 			break
 		}
 		if targets = later; len(targets) > 0 {
@@ -572,6 +588,7 @@ func reloadCmd(cfg *Config, home string, args []string, out io.Writer) error {
 	all := fs.Bool("all", false, "")
 	noWait := fs.Bool("no-wait", false, "")
 	force := fs.Bool("force", false, "")
+	message := fs.String("message", "", "")
 	if err := fs.Parse(reorder(args, "--all", "--no-wait", "--force")); err != nil || fs.NArg() > 1 || *all && fs.NArg() > 0 || *force && *noWait {
 		return errors.New(reloadUsage)
 	}
@@ -600,22 +617,22 @@ func reloadCmd(cfg *Config, home string, args []string, out io.Writer) error {
 	if *force {
 		isSelf := func(t reloadTarget) bool { return self.id != "" && t.pane == self.pane }
 		withSelf := slices.ContainsFunc(targets, isSelf)
-		failed := reloadAll(slices.DeleteFunc(targets, isSelf), false, true, out)
+		failed := reloadAll(slices.DeleteFunc(targets, isSelf), reloadOptions{force: true, message: *message}, out)
 		if withSelf {
-			return errors.Join(failed, reloadBehind(self.id, out))
+			return errors.Join(failed, reloadBehind(self.id, *message, out))
 		}
 		return failed
 	}
 	if self.id == "" || *noWait || !slices.ContainsFunc(targets, func(t reloadTarget) bool { return t.pane == self.pane }) {
-		return reloadAll(targets, !*noWait, false, out)
+		return reloadAll(targets, reloadOptions{wait: !*noWait, message: *message}, out)
 	}
 	if *all {
-		return reloadBehind("--all", out)
+		return reloadBehind("--all", *message, out)
 	}
-	return reloadBehind(self.id, out)
+	return reloadBehind(self.id, *message, out)
 }
 
-func reloadBehind(what string, out io.Writer) error {
+func reloadBehind(what, message string, out io.Writer) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -632,7 +649,7 @@ func reloadBehind(what string, out io.Writer) error {
 		return err
 	}
 	defer log.Close()
-	cmd := exec.Command(exe, "reload", what)
+	cmd := exec.Command(exe, "reload", what, "--message="+message)
 	cmd.Stdout, cmd.Stderr = log, log
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "CLAUDECODE=") {

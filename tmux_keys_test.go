@@ -83,10 +83,10 @@ func TestReloadWaitsForAClosedSessionToBeOpened(t *testing.T) {
 	if target.opened() || target.terminalKnown() {
 		t.Error("a session with no window counted as open")
 	}
-	must(t, target.reloadWhenOpened())
+	must(t, target.reloadWhenOpened(`it's #1 "$HOME"`))
 	hooks, err := tmuxRun("show-hooks", "-t", "claude-a-1")
 	must(t, err)
-	if !strings.Contains(hooks, openedHook) || !strings.Contains(hooks, "reload 'claude-a-1'") {
+	if !strings.Contains(hooks, openedHook) || !strings.Contains(hooks, "reload 'claude-a-1' '--message=it") {
 		t.Errorf("hooks = %s", hooks)
 	}
 }
